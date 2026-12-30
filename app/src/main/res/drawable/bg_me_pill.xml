@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IT之家我的页：信息胶囊底（对应 shape_me_level_bg：软灰 #F4F5F6 + 全圆角） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/content_foreground" />
+    <corners android:radius="200dp" />
+</shape>

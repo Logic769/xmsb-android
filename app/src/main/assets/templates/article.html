@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="format-detection" content="telephone=no">
+<title>公告详情</title>
+<link rel="stylesheet" href="article.css">
+</head>
+<body>
+
+<main id="content" hidden>
+  <header class="head">
+    <h1 id="title" class="head__title"></h1>
+    <div id="meta" class="head__meta"></div>
+    <p id="origRow" class="head__origin" hidden>
+      <span class="head__origin-label">原文链接</span>
+      <a id="origLink" class="head__origin-url" href="#"></a>
+    </p>
+  </header>
+
+  <section id="aiCard" class="card" hidden>
+    <h2 class="card__title">AI 要素摘要</h2>
+    <p id="aiText" class="ai-text"></p>
+    <p class="card__note">由模型根据正文生成，仅高价值公告展示，请以原文为准。</p>
+  </section>
+
+  <section id="fieldsCard" class="card" hidden>
+    <h2 class="card__title">关键信息</h2>
+    <dl id="fields" class="fields"></dl>
+    <p class="card__note">以上字段由模型从正文中抽取，标「待核验」的请以原文为准。</p>
+  </section>
+
+  <section id="checklistCard" class="card" hidden>
+    <div class="card__head">
+      <h2 class="card__title">申报准备清单</h2>
+      <div id="checklistActions" class="card__actions"></div>
+    </div>
+    <p id="checklistError" class="card__error" hidden></p>
+    <p id="checklistNote" class="card__note" hidden></p>
+    <ol id="checklistList" class="checklist" hidden></ol>
+  </section>
+
+  <section id="tagsCard" class="card" hidden>
+    <h2 class="card__title">相关标签</h2>
+    <div id="tags" class="tags"></div>
+  </section>
+
+  <section id="bodyCard" class="card card--body">
+    <nav id="toc" class="toc" aria-label="正文目录" hidden></nav>
+    <article id="body" class="body"></article>
+    <p id="bodyEmpty" class="card__note" hidden>这篇公告没有落库正文，请点右上角「查看原文」。</p>
+  </section>
+
+  <section id="relatedCard" class="card" hidden>
+    <h2 class="card__title">同分类公告</h2>
+    <p class="card__note">本类目下最近发布的其他公告，供横向对比申报条件与截止时间。</p>
+    <div id="related" class="related"></div>
+  </section>
+
+  <div class="foot-space"></div>
+</main>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal__mask" data-action="close-modal"></div>
+  <div class="modal__sheet" role="dialog" aria-label="申报准备清单">
+    <div class="modal__head">
+      <h2 class="modal__title">申报准备清单</h2>
+      <button type="button" class="modal__close" data-action="close-modal">关闭</button>
+    </div>
+    <p id="modalSub" class="modal__sub"></p>
+    <div class="modal__body">
+      <ol id="modalList" class="checklist"></ol>
+    </div>
+    <div class="modal__footer">
+      <button type="button" class="btn btn--ghost" data-action="close-modal">关闭</button>
+      <button type="button" class="btn btn--primary" data-action="download-checklist">下载清单</button>
+    </div>
+  </div>
+</div>
+
+<script src="article.js"></script>
+</body>
+</html>

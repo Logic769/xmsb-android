@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 显式空父样式：下面的 Widget.Xmsb.* 通过名字前缀隐式继承它 -->
+    <style name="Widget.Xmsb" parent="" />
+
+    <!-- 列表标题：IT之家 15sp core_text / 行距 1.5dp & 1.05x / 字距 0.05 -->
+    <style name="Widget.Xmsb.ListTitle">
+        <item name="android:textSize">@dimen/news_list_title_size</item>
+        <item name="android:textColor">@color/core_text</item>
+        <item name="android:lineSpacingExtra">1.5dp</item>
+        <item name="android:lineSpacingMultiplier">1.05</item>
+        <item name="android:letterSpacing">0.05</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- 底部 5 tab（IT之家实机平铺底栏） -->
+    <style name="Widget.Xmsb.BottomTab">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+        <item name="android:drawablePadding">0dp</item>
+        <item name="android:paddingTop">5dp</item>
+        <item name="android:textSize">@dimen/bottom_navigation_text_size_inactive</item>
+        <item name="android:textColor">@color/bottom_nav_color</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <!-- 首页统计卡（软灰底 + 10dp 圆角） -->
+    <style name="Widget.Xmsb.HomeStatCard">
+        <item name="android:layout_width">0dp</item>
+        <!-- match_parent：横排 LinearLayout（wrap_content）会按最高的一张统一拉伸，三卡等高 -->
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/bg_card_soft</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <style name="Widget.Xmsb.HomeStatValueRow">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">bottom</item>
+    </style>
+
+    <style name="Widget.Xmsb.HomeStatValue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/ithome_red</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Widget.Xmsb.HomeStatUnit">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">2dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/desc_text</item>
+    </style>
+
+    <style name="Widget.Xmsb.HomeStatLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/desc_text</item>
+        <item name="android:minLines">2</item>
+    </style>
+
+
+    <!-- 8dp 灰条分节（对应 IT之家 news_list_item_divider / 灰底区块） -->
+    <style name="Widget.Xmsb.SectionGap">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">10dp</item>
+        <item name="android:background">@color/window_background_grey</item>
+    </style>
+
+    <!-- 分节标题（对齐 item_feed_title：16sp bold + 右侧「更多」12sp） -->
+    <style name="Widget.Xmsb.SectionHeader">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">@dimen/feed_list_item_space</item>
+        <item name="android:paddingEnd">@dimen/feed_list_item_space</item>
+        <item name="android:paddingTop">@dimen/common_margin_left_right</item>
+        <item name="android:paddingBottom">@dimen/feed_list_item_space</item>
+    </style>
+
+    <style name="Widget.Xmsb.SectionTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">@dimen/section_title_size</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/core_text</item>
+    </style>
+
+    <style name="Widget.Xmsb.SectionMore">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingEnd">2dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:textSize">@dimen/section_more_size</item>
+        <item name="android:textColor">@color/core_text</item>
+        <item name="android:drawableEnd">@drawable/ic_chevron_right</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <style name="Widget.Xmsb.SectionSubtitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">@dimen/common_margin_left_right</item>
+        <item name="android:paddingEnd">@dimen/common_margin_left_right</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/additional_text</item>
+    </style>
+
+    <style name="Widget.Xmsb.EmptyHint">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">@dimen/common_margin_left_right</item>
+        <item name="android:paddingEnd">@dimen/common_margin_left_right</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:paddingBottom">14dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/desc_text</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <!-- 快捷入口磁贴（2×2，软灰底 10dp 圆角） -->
+    <style name="Widget.Xmsb.QuickRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+    </style>
+
+    <style name="Widget.Xmsb.QuickTile">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:background">@drawable/bg_card_soft</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <style name="Widget.Xmsb.QuickIcon">
+        <item name="android:layout_width">22dp</item>
+        <item name="android:layout_height">22dp</item>
+        <item name="android:layout_marginEnd">8dp</item>
+        <item name="android:tint">@color/ithome_red</item>
+    </style>
+
+    <style name="Widget.Xmsb.QuickTextWrap">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="Widget.Xmsb.QuickLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/core_text</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="Widget.Xmsb.QuickDesc">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/desc_text</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- 筛选面板分节标题 -->
+    <style name="Widget.Xmsb.FilterSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingTop">16dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/core_text</item>
+    </style>
+
+    <!-- 检索页：分组小标签（「分类筛选」「历史搜索」「热门搜索」） -->
+
+    <!-- 检索页：高级搜索面板内的小节标题 -->
+
+    <!-- 检索页：自定义日期选择框 -->
+
+    <!-- 检索页：行内文字按钮（清除分类 / 重置筛选 / 清空历史） -->
+    <style name="Widget.Xmsb.SearchInlineLink">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/ithome_red</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- 翻页按钮：IT之家式无边框文字按钮（点按水波纹，无描边胶囊） -->
+    <style name="Widget.Xmsb.PagerButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">36dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/pager_text_color</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- IT之家空/错态「重试」按钮（对应 empty_tip_layout / load_fail_* 的 Colored Button：高 42dp、13sp） -->
+    <style name="Widget.Xmsb.StateRetry">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">42dp</item>
+        <item name="android:background">@drawable/bg_btn_red</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+</resources>

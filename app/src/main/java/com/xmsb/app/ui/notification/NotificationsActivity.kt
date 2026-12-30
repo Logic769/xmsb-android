@@ -1,0 +1,171 @@
+package com.xmsb.app.ui.notification
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.xmsb.app.App
+import com.xmsb.app.R
+import com.xmsb.app.data.SessionBus
+import com.xmsb.app.data.model.NotificationItem
+import com.xmsb.app.databinding.ActivityNotificationsBinding
+import com.xmsb.app.ui.article.ArticleActivity
+import com.xmsb.app.ui.login.LoginActivity
+import kotlinx.coroutines.launch
+
+/**
+ * 消息中心（M5，顶栏铃铛进入）：
+ * - 原生顶栏：返回 / 消息通知 / 全部已读
+ * - 下拉刷新 + 进入/回到前台刷新；未读红点 + 加粗标题；点一条 → 乐观已读并打开公告详情
+ * - 空态 / 错误重试 / loading；401 自动退出回登录由 MainActivity 接管
+ */
+class NotificationsActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityNotificationsBinding
+    private val container get() = (application as App).container
+
+    private val viewModel: NotificationsViewModel by lazy {
+        ViewModelProvider(this, NotificationsViewModel.factory(container))[NotificationsViewModel::class.java]
+    }
+
+    private lateinit var adapter: NotificationAdapter
+    private var firstStart = true
+    private var lastEventId = -1L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityNotificationsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        // 旋转重建时 VM 里可能还留着上一条一次性提示：不重复弹
+        lastEventId = viewModel.state.value.event?.id ?: -1L
+
+        binding.ivBack.setOnClickListener { finish() }
+        binding.tvReadAll.setOnClickListener { viewModel.markAllRead() }
+        binding.btnRetry.setOnClickListener { viewModel.load() }
+        binding.swipeRefresh.setColorSchemeResources(R.color.ithome_red)
+        binding.swipeRefresh.setOnRefreshListener { viewModel.refresh() }
+
+        adapter = NotificationAdapter { item -> openItem(item) }
+        binding.rvList.layoutManager = LinearLayoutManager(this)
+        binding.rvList.adapter = adapter
+        binding.rvList.itemAnimator = null
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state.collect { render(it) }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SessionBus.expired.collect { navigateToLogin() }
+            }
+        }
+    }
+
+    private var leavingToLogin = false
+
+    private fun navigateToLogin() {
+        if (leavingToLogin) return
+        leavingToLogin = true
+        startActivity(
+            Intent(this, LoginActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            },
+        )
+        finish()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 从公告详情返回时静默同步一次（首次进入由 VM init 负责）
+        if (firstStart) {
+            firstStart = false
+        } else {
+            viewModel.load()
+        }
+    }
+
+    private fun openItem(item: NotificationItem) {
+        viewModel.markRead(item)
+        val articleId = item.articleId.orEmpty()
+        if (articleId.isNotBlank()) {
+            pushActivity(ArticleActivity.intent(this, articleId))
+            return
+        }
+        val url = item.url.orEmpty()
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        } else {
+            Toast.makeText(this, "该通知没有关联的公告", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pushActivity(intent: Intent) {
+        startActivity(intent)
+        overridePendingTransition(R.anim.in_right, R.anim.out_left)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun finish() {
+        super.finish()
+        if (!leavingToLogin) {
+            overridePendingTransition(R.anim.in_left, R.anim.out_right)
+        }
+    }
+
+    private fun render(state: NotificationsViewModel.UiState) {
+        val b = binding
+        b.swipeRefresh.isRefreshing = state.refreshing
+        adapter.submit(state.items)
+
+        val empty = state.items.isEmpty()
+        b.llState.visibility = if (empty) View.VISIBLE else View.GONE
+        b.rvList.visibility = if (empty) View.GONE else View.VISIBLE
+        if (empty) {
+            when {
+                state.loading -> {
+                    b.tvStateTitle.text = "加载中…"
+                    b.tvStateDesc.text = ""
+                    b.tvStateDesc.visibility = View.GONE
+                    b.btnRetry.visibility = View.GONE
+                }
+                state.error != null -> {
+                    b.tvStateTitle.text = "加载消息失败"
+                    b.tvStateDesc.text = state.error
+                    b.tvStateDesc.visibility = View.VISIBLE
+                    b.btnRetry.visibility = View.VISIBLE
+                }
+                else -> {
+                    b.tvStateTitle.text = "暂无新消息"
+                    b.tvStateDesc.text = "新分析出的项目申报类公告会出现在这里。"
+                    b.tvStateDesc.visibility = View.VISIBLE
+                    b.btnRetry.visibility = View.GONE
+                }
+            }
+        }
+
+        b.tvReadAll.visibility = if (state.unread > 0) View.VISIBLE else View.GONE
+        b.tvReadAll.isEnabled = !state.readAllBusy
+        b.tvReadAll.text = if (state.readAllBusy) "处理中…" else "全部已读"
+
+        val overflow = state.total > state.items.size
+        b.tvFooter.visibility = if (overflow && !empty) View.VISIBLE else View.GONE
+        if (overflow) {
+            b.tvFooter.text = "仅显示最近 ${state.items.size} 条，共 ${state.total} 条"
+        }
+
+        val event = state.event
+        if (event != null && event.id != lastEventId) {
+            lastEventId = event.id
+            Toast.makeText(this, event.text, Toast.LENGTH_SHORT).show()
+        }
+    }
+}

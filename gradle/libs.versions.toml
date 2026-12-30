@@ -1,0 +1,71 @@
+[versions]
+# ---- IT之家同代版本（APK META-INF/*.version 证据，2026-12-26 复查）----
+kotlin = "2.1.0"
+agp = "8.7.3"
+coreKtx = "1.16.0"
+appcompat = "1.7.1"
+material = "1.9.0"
+activity = "1.10.0"
+fragment = "1.6.1"
+lifecycle = "2.8.3"
+savedstate = "1.2.1"
+recyclerview = "1.4.0"
+swiperefresh = "1.2.0"
+work = "2.7.1"
+startup = "1.2.0"
+profileinstaller = "1.4.0"
+coroutines = "1.8.1"
+# ---- IT之家有证据的第三方（开源）----
+okhttp = "4.12.0"
+joda = "2.12.7"
+# ---- 开源补齐（IT之家加密 dex 内看不到，取稳定版）----
+retrofit = "2.11.0"
+serialization = "1.8.0"
+coil = "2.7.0"
+# ---- IT之家同栈第三方（开源，Google Maven / Maven Central）----
+flexbox = "3.0.0"
+lottie = "6.4.0"
+interpolator = "1.0.0"   # FastOutSlowInInterpolator（androidx.interpolator，与 IT之家同代动画曲线）
+flyco = "3.0.0"          # FlycoTabLayout（IT之家分类/收藏页 com.flyco.tablayout.SlidingTabLayout 的开源 AndroidX 版）
+viewpager = "1.0.0"      # androidx.viewpager：Flyco SlidingTabLayout 通过 setViewPager(ViewPager, String[]) 驱动页签
+# ---- 测试 ----
+junit = "4.13.2"
+androidxJunit = "1.2.1"
+espresso = "3.6.1"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+androidx-activity-ktx = { group = "androidx.activity", name = "activity-ktx", version.ref = "activity" }
+androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
+androidx-lifecycle-viewmodel-ktx = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-ktx", version.ref = "lifecycle" }
+androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
+androidx-lifecycle-livedata-ktx = { group = "androidx.lifecycle", name = "lifecycle-livedata-core-ktx", version.ref = "lifecycle" }
+androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycle" }
+androidx-savedstate-ktx = { group = "androidx.savedstate", name = "savedstate-ktx", version.ref = "savedstate" }
+androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
+androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "swiperefresh" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+androidx-startup-runtime = { group = "androidx.startup", name = "startup-runtime", version.ref = "startup" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
+retrofit-kotlinx-serialization = { group = "com.squareup.retrofit2", name = "converter-kotlinx-serialization", version.ref = "retrofit" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
+joda-time = { group = "joda-time", name = "joda-time", version.ref = "joda" }
+coil = { group = "io.coil-kt", name = "coil", version.ref = "coil" }
+flexbox = { group = "com.google.android.flexbox", name = "flexbox", version.ref = "flexbox" }
+lottie = { group = "com.airbnb.android", name = "lottie", version.ref = "lottie" }
+androidx-interpolator = { group = "androidx.interpolator", name = "interpolator", version.ref = "interpolator" }
+flyco-tablayout = { group = "io.github.h07000223", name = "flycoTabLayout", version.ref = "flyco" }
+androidx-viewpager = { group = "androidx.viewpager", name = "viewpager", version.ref = "viewpager" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxJunit" }
+androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

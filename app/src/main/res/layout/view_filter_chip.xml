@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 筛选胶囊（IT之家 BorderTextView 风格：1dp 描边、圆角 15dp；选中红底白字） -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="8dp"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/chip_bg"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center"
+    android:includeFontPadding="false"
+    android:paddingStart="@dimen/chip_padding_h"
+    android:paddingTop="@dimen/chip_padding_v"
+    android:paddingEnd="@dimen/chip_padding_h"
+    android:paddingBottom="@dimen/chip_padding_v"
+    android:textColor="@color/chip_text_color"
+    android:textSize="@dimen/chip_text_size" />

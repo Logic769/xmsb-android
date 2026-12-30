@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- IT之家 UI 设计令牌（夜间普通档；AMOLED 档留到 M7） -->
+    <color name="window_background">#191919</color>
+    <color name="window_background_grey">#131313</color>
+    <color name="content_foreground">#242424</color>
+    <color name="card_background">#1C1C1D</color>
+
+    <color name="core_text">#D1D1D1</color>
+    <color name="desc_text">#8B8B8B</color>
+    <color name="chart_axis_text">#9A9A9A</color>
+    <color name="additional_text">#515151</color>
+    <color name="me_icon_tint">#8B8B8B</color>
+
+    <color name="line">#242424</color>
+
+    <color name="bottom_nav_unselected">#8B8B8B</color>
+    <color name="hot_chip_bg">#242424</color>
+    <color name="search_pill_stroke">#33FFFFFF</color>
+    <color name="chip_stroke">#3A3A3A</color>
+    <color name="hint_text">#777777</color>
+
+    <color name="score_high">#52C41A</color>
+    <color name="score_high_bg">#1B2E1B</color>
+    <color name="score_medium">#FAAD14</color>
+    <color name="score_medium_bg">#332B14</color>
+    <color name="score_low">#FF4D4F</color>
+    <color name="score_low_bg">#3A1D1D</color>
+    <color name="error_text">#EB5254</color>
+
+
+    <color name="icon_circle_bg">#FF2A2A2C</color>
+</resources>

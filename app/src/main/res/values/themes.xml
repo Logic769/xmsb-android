@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!--
+        IT之家风格主题基类：
+        - 主色 #D22222；页面/窗口底 window_background（日白夜 #191919）
+        - 状态栏、导航栏跟页面底色；图标明暗在 Theme.Xmsb 里按日/夜覆盖（values-night/themes.xml）
+        - 关闭 targetSdk 35 的强制 edge-to-edge，保持与传统状态栏着色一致
+    -->
+    <style name="Base.Theme.Xmsb" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/ithome_red</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimaryContainer">@color/ithome_red</item>
+        <item name="colorOnPrimaryContainer">@android:color/white</item>
+        <item name="colorSecondary">@color/ithome_red</item>
+        <item name="colorOnSecondary">@android:color/white</item>
+        <item name="colorSurface">@color/window_background</item>
+        <item name="colorOnSurface">@color/core_text</item>
+        <item name="colorSurfaceVariant">@color/content_foreground</item>
+        <item name="colorOnSurfaceVariant">@color/desc_text</item>
+        <item name="colorOutline">@color/chip_stroke</item>
+        <item name="android:colorBackground">@color/window_background</item>
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:textColorPrimary">@color/core_text</item>
+        <item name="android:textColorSecondary">@color/desc_text</item>
+        <item name="android:textColorHint">@color/hint_text</item>
+        <item name="android:colorAccent">@color/ithome_red</item>
+        <item name="colorControlNormal">@color/desc_text</item>
+        <item name="colorControlActivated">@color/ithome_red</item>
+        <item name="android:statusBarColor">@color/window_background</item>
+        <item name="android:navigationBarColor">@color/window_background</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement" tools:targetApi="35">true</item>
+    </style>
+
+    <style name="Theme.Xmsb" parent="Base.Theme.Xmsb">
+        <item name="android:windowLightStatusBar" tools:targetApi="23">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+    </style>
+</resources>

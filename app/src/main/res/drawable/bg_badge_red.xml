@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IT之家未读角标（高 14dp / 9sp 白字 / 圆角 7dp） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/ithome_red" />
+    <corners android:radius="7dp" />
+</shape>

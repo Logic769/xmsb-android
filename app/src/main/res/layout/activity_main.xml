@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主壳（照 IT之家 9.56 实机）：
+     顶栏 50dp（品牌 + 35dp 全圆角搜索胶囊 + 35dp 铃铛/14dp 角标）
+     + 内容 + 全宽白底平铺 5 tab 底栏（56dp、顶部细分隔线、选中红） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/llTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/common_tab_layout_height"
+        android:background="@color/window_background"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/common_margin_left_right"
+        android:paddingEnd="8dp">
+
+        <TextView
+            android:id="@+id/tvBrand"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:includeFontPadding="false"
+            android:text="@string/app_name"
+            android:textColor="@color/ithome_red"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/llSearchPill"
+            android:layout_width="0dp"
+            android:layout_height="@dimen/common_toolbar_search_height"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_search_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="15dp">
+
+            <ImageView
+                android:layout_width="@dimen/common_toolbar_icon_height"
+                android:layout_height="@dimen/common_toolbar_icon_height"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_search"
+                app:tint="@color/desc_text" />
+
+            <TextView
+                android:id="@+id/tvSearchHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="搜索政策、申报公告"
+                android:textColor="@color/desc_text"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/flBell"
+            android:layout_width="35dp"
+            android:layout_height="35dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/menu_notifications"
+                android:src="@drawable/ic_bell"
+                app:tint="@color/core_text" />
+
+            <TextView
+                android:id="@+id/tvBellBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="14dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="2dp"
+                android:layout_marginEnd="1dp"
+                android:background="@drawable/bg_badge_red"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minWidth="14dp"
+                android:paddingStart="3dp"
+                android:paddingEnd="3dp"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/bottom_navigation_notification_text_size"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/fragmentContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <!-- 实机同款全宽平铺底栏：白底、顶部细分隔线、5 等分 tab -->
+    <FrameLayout
+        android:id="@+id/bottomBarWrap"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/common_bottom_bar_height"
+        android:background="@color/window_background"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+            <LinearLayout
+                android:id="@+id/bottomBarTabs"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/navHome"
+                style="@style/Widget.Xmsb.BottomTab"
+                app:drawableTopCompat="@drawable/ic_home"
+                android:text="@string/tab_home"
+                app:drawableTint="@color/bottom_nav_color" />
+
+            <TextView
+                android:id="@+id/navCategory"
+                style="@style/Widget.Xmsb.BottomTab"
+                app:drawableTopCompat="@drawable/ic_category"
+                android:text="@string/tab_category"
+                app:drawableTint="@color/bottom_nav_color" />
+
+            <TextView
+                android:id="@+id/navSearch"
+                style="@style/Widget.Xmsb.BottomTab"
+                app:drawableTopCompat="@drawable/ic_search"
+                android:text="@string/tab_search"
+                app:drawableTint="@color/bottom_nav_color" />
+
+            <TextView
+                android:id="@+id/navTodo"
+                style="@style/Widget.Xmsb.BottomTab"
+                app:drawableTopCompat="@drawable/ic_todo"
+                android:text="@string/tab_todo"
+                app:drawableTint="@color/bottom_nav_color" />
+
+            <TextView
+                android:id="@+id/navProfile"
+                style="@style/Widget.Xmsb.BottomTab"
+                app:drawableTopCompat="@drawable/ic_person"
+                android:text="@string/tab_profile"
+                app:drawableTint="@color/bottom_nav_color" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="0.5dp"
+                android:layout_gravity="top"
+                android:background="@color/line" />
+    </FrameLayout>
+</LinearLayout>

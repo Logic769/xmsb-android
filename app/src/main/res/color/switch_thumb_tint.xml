@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 消息推送开关：白色滑块（避免 Material3 主题下 thumb 被染成主色红、和红轨糊成一块） -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="#CCFFFFFF" android:state_enabled="false" />
+    <item android:color="#FFFFFFFF" />
+</selector>

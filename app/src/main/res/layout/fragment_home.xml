@@ -1,0 +1,400 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页（IT之家实机结构）：固定 50dp 频道条（最新/推荐/概览）+ 下拉刷新内容区；三个分组互斥，功能全部保留 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <com.flyco.tablayout.SlidingTabLayout
+        android:id="@+id/homeTabBar"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/common_tab_layout_height"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:saveEnabled="false"
+        app:tl_indicator_color="@color/ithome_red"
+        app:tl_indicator_corner_radius="1dp"
+        app:tl_indicator_gravity="BOTTOM"
+        app:tl_indicator_height="3dp"
+        app:tl_indicator_margin_bottom="7dp"
+        app:tl_indicator_width="13dp"
+        app:tl_tab_padding="12dp"
+        app:tl_textSelectColor="@color/core_text"
+        app:tl_textUnselectColor="@color/core_text"
+        app:tl_textsize="14sp" />
+
+    <!-- Flyco 绑定型占位 ViewPager：1dp 高 INVISIBLE 参与测量但不显示；状态由 Fragment 保存 -->
+    <androidx.viewpager.widget.ViewPager
+        android:id="@+id/homeTabPager"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:saveEnabled="false"
+        android:visibility="invisible" />
+
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefresh"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/window_background">
+
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/svHome"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:overScrollMode="never">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvRefreshInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="16dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="6dp"
+                    android:text="政策情报与项目申报信息总览"
+                    android:textColor="@color/desc_text"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvError"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginEnd="16dp"
+                    android:background="@drawable/bg_card_soft"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:padding="10dp"
+                    android:textColor="@color/error_text"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <!-- 最新：公告流 -->
+                <LinearLayout
+                    android:id="@+id/llGroupLatest"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <LinearLayout style="@style/Widget.Xmsb.SectionHeader">
+
+                        <TextView
+                            style="@style/Widget.Xmsb.SectionTitle"
+                            android:text="最新公告" />
+
+                        <Space
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/tvLatestMore"
+                            style="@style/Widget.Xmsb.SectionMore"
+                            android:text="更多" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/llLatest"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/tvLatestEmpty"
+                        style="@style/Widget.Xmsb.EmptyHint"
+                        android:text="正在加载…" />
+
+                    <View style="@style/Widget.Xmsb.SectionGap" />
+                </LinearLayout>
+
+                <!-- 推荐：Top10 + 分类分布 -->
+                <LinearLayout
+                    android:id="@+id/llGroupRecommend"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout style="@style/Widget.Xmsb.SectionHeader">
+
+                        <TextView
+                            style="@style/Widget.Xmsb.SectionTitle"
+                            android:text="个性化推荐 · Top10" />
+
+                        <Space
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/tvRecMore"
+                            style="@style/Widget.Xmsb.SectionMore"
+                            android:text="检索" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvRecHint"
+                        style="@style/Widget.Xmsb.SectionSubtitle"
+                        android:text="按内容质量与新鲜度排序" />
+
+                    <LinearLayout
+                        android:id="@+id/llRecommendations"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/tvRecEmpty"
+                        style="@style/Widget.Xmsb.EmptyHint"
+                        android:text="正在加载…" />
+
+                    <View style="@style/Widget.Xmsb.SectionGap" />
+
+                    <LinearLayout style="@style/Widget.Xmsb.SectionHeader">
+
+                        <TextView
+                            style="@style/Widget.Xmsb.SectionTitle"
+                            android:text="公告分类分布" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/llDistribution"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingBottom="4dp" />
+
+                    <TextView
+                        android:id="@+id/tvDistEmpty"
+                        style="@style/Widget.Xmsb.EmptyHint"
+                        android:text="正在加载…" />
+                </LinearLayout>
+
+                <!-- 概览：统计卡 + 近期截止 + 快捷入口 -->
+                <LinearLayout
+                    android:id="@+id/llGroupOverview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingStart="12dp"
+                        android:paddingTop="4dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="8dp">
+
+                        <LinearLayout
+                            android:id="@+id/cardToday"
+                            style="@style/Widget.Xmsb.HomeStatCard">
+
+                            <LinearLayout style="@style/Widget.Xmsb.HomeStatValueRow">
+
+                                <TextView
+                                    android:id="@+id/tvStatToday"
+                                    style="@style/Widget.Xmsb.HomeStatValue"
+                                    android:text="—" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.HomeStatUnit"
+                                    android:text="篇" />
+                            </LinearLayout>
+
+                            <TextView
+                                style="@style/Widget.Xmsb.HomeStatLabel"
+                                android:text="今日新增" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/cardHigh"
+                            style="@style/Widget.Xmsb.HomeStatCard">
+
+                            <LinearLayout style="@style/Widget.Xmsb.HomeStatValueRow">
+
+                                <TextView
+                                    android:id="@+id/tvStatHigh"
+                                    style="@style/Widget.Xmsb.HomeStatValue"
+                                    android:text="—" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.HomeStatUnit"
+                                    android:text="篇" />
+                            </LinearLayout>
+
+                            <TextView
+                                style="@style/Widget.Xmsb.HomeStatLabel"
+                                android:text="近 7 天高价值" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/cardPending"
+                            style="@style/Widget.Xmsb.HomeStatCard">
+
+                            <LinearLayout style="@style/Widget.Xmsb.HomeStatValueRow">
+
+                                <TextView
+                                    android:id="@+id/tvStatPending"
+                                    style="@style/Widget.Xmsb.HomeStatValue"
+                                    android:text="—" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.HomeStatUnit"
+                                    android:text="项" />
+                            </LinearLayout>
+
+                            <TextView
+                                style="@style/Widget.Xmsb.HomeStatLabel"
+                                android:text="待办申报" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <View style="@style/Widget.Xmsb.SectionGap" />
+
+                    <LinearLayout style="@style/Widget.Xmsb.SectionHeader">
+
+                        <TextView
+                            style="@style/Widget.Xmsb.SectionTitle"
+                            android:text="近期申报截止" />
+
+                        <Space
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/tvTodoMore"
+                            style="@style/Widget.Xmsb.SectionMore"
+                            android:text="更多" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/llTodos"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/tvTodoEmpty"
+                        style="@style/Widget.Xmsb.EmptyHint"
+                        android:text="暂无待办申报事项" />
+
+                    <View style="@style/Widget.Xmsb.SectionGap" />
+
+                    <LinearLayout style="@style/Widget.Xmsb.SectionHeader">
+
+                        <TextView
+                            style="@style/Widget.Xmsb.SectionTitle"
+                            android:text="快捷入口" />
+                    </LinearLayout>
+
+                    <LinearLayout style="@style/Widget.Xmsb.QuickRow">
+
+                        <LinearLayout
+                            android:id="@+id/tileCategory"
+                            style="@style/Widget.Xmsb.QuickTile">
+
+                            <ImageView
+                                style="@style/Widget.Xmsb.QuickIcon"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_folder" />
+
+                            <LinearLayout style="@style/Widget.Xmsb.QuickTextWrap">
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickLabel"
+                                    android:text="分类浏览" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickDesc"
+                                    android:text="按 6 大类查看全部公告" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/tileSearch"
+                            style="@style/Widget.Xmsb.QuickTile">
+
+                            <ImageView
+                                style="@style/Widget.Xmsb.QuickIcon"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_search" />
+
+                            <LinearLayout style="@style/Widget.Xmsb.QuickTextWrap">
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickLabel"
+                                    android:text="关键词检索" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickDesc"
+                                    android:text="输入关键词检索公告" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout style="@style/Widget.Xmsb.QuickRow">
+
+                        <LinearLayout
+                            android:id="@+id/tileChecklist"
+                            style="@style/Widget.Xmsb.QuickTile">
+
+                            <ImageView
+                                style="@style/Widget.Xmsb.QuickIcon"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_document" />
+
+                            <LinearLayout style="@style/Widget.Xmsb.QuickTextWrap">
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickLabel"
+                                    android:text="申报清单生成" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickDesc"
+                                    android:text="查看项目申报公告并生成准备清单" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/tileProfile"
+                            style="@style/Widget.Xmsb.QuickTile">
+
+                            <ImageView
+                                style="@style/Widget.Xmsb.QuickIcon"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_person" />
+
+                            <LinearLayout style="@style/Widget.Xmsb.QuickTextWrap">
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickLabel"
+                                    android:text="个人中心" />
+
+                                <TextView
+                                    style="@style/Widget.Xmsb.QuickDesc"
+                                    android:text="收藏、历史与个性化设置" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <Space
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp" />
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+</LinearLayout>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">申报助手</string>
+
+    <string name="login_username_hint">请输入用户名</string>
+    <string name="login_password_hint">请输入密码</string>
+    <string name="login_button">登录</string>
+    <string name="login_loading">登录中…</string>
+
+    <string name="tab_home">首页</string>
+    <string name="tab_category">分类</string>
+    <string name="tab_search">检索</string>
+    <string name="tab_todo">待办</string>
+    <string name="tab_profile">我的</string>
+
+    <string name="menu_notifications">消息</string>
+</resources>

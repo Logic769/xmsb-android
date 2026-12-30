@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- IT之家 UI 设计令牌（日间）· 见 docs/06-IT之家UI设计令牌.md -->
+    <color name="ithome_red">#D22222</color>
+
+    <color name="window_background">#FFFFFF</color>
+    <color name="window_background_grey">#F5F5F5</color>
+    <color name="content_foreground">#F5F5F5</color>
+    <color name="card_background">#FFFFFF</color>
+
+    <color name="core_text">#242424</color>
+    <color name="desc_text">#7F7F7F</color>
+    <color name="chart_axis_text">#666666</color>
+    <color name="additional_text">#A1A5AB</color>
+    <color name="me_icon_tint">#666666</color>
+
+    <color name="line">#F7F7F7</color>
+
+    <color name="bottom_nav_unselected">#000000</color>
+    <color name="hot_chip_bg">#F5F5F5</color>
+    <color name="search_pill_stroke">#22CCCCCC</color>
+    <color name="chip_stroke">#DDDDDD</color>
+    <color name="hint_text">#A1A5AB</color>
+
+    <!-- 语义色（价值档：优先 value_band；缺失时 绿≥80 / 橙≥60 / 红<60） -->
+    <color name="score_high">#52C41A</color>
+    <color name="score_high_bg">#F0F9EB</color>
+    <color name="score_medium">#FAAD14</color>
+    <color name="score_medium_bg">#FEF7E6</color>
+    <color name="score_low">#FF4D4F</color>
+    <color name="score_low_bg">#FFF1F0</color>
+    <color name="error_text">#D22222</color>
+
+    <!-- IT之家 9.56 悬浮玻璃底栏 -->
+
+    <!-- 消息中心等列表项左侧圆形图标底（浅灰；夜间在 values-night 覆盖） -->
+    <color name="icon_circle_bg">#FFF2F3F5</color>
+</resources>

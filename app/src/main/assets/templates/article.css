@@ -1,0 +1,440 @@
+/* 公告详情模板样式：令牌对齐 docs/06-IT之家UI设计令牌.md（日间 / 夜间通过 data-theme 切换） */
+:root {
+  --bg: #FFFFFF;
+  --fg: #242424;
+  --desc: #7F7F7F;
+  --add: #A1A5AB;
+  --line: #F5F5F5;
+  --soft: #F5F5F5;
+  --card: #FFFFFF;
+  --red: #D22222;
+  --btn-light: #F2F3F4;
+  --chip-border: #DDDDDD;
+  --link: #D22222;
+  --score-high: #52C41A;
+  --score-high-bg: #F0F9EB;
+  --score-mid: #FAAD14;
+  --score-mid-bg: #FEF7E6;
+  --score-low: #FF4D4F;
+  --score-low-bg: #FFF1F0;
+  --mask: rgba(0, 0, 0, 0.45);
+}
+html[data-theme="dark"] {
+  --bg: #191919;
+  --fg: #D1D1D1;
+  --desc: #8B8B8B;
+  --add: #515151;
+  --line: #242424;
+  --soft: #242424;
+  --card: #1C1C1D;
+  --red: #F95455;
+  --btn-light: #242424;
+  --chip-border: #3A3A3A;
+  --link: #F95455;
+  --score-high: #52C41A;
+  --score-high-bg: #1B2E1B;
+  --score-mid: #FAAD14;
+  --score-mid-bg: #332B14;
+  --score-low: #FF4D4F;
+  --score-low-bg: #3A1D1D;
+  --mask: rgba(0, 0, 0, 0.6);
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); }
+body {
+  font-family: -apple-system, "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+  word-wrap: break-word;
+}
+[hidden] { display: none !important; }
+button { font-family: inherit; cursor: pointer; }
+
+/* ---------- 头部（照 IT之家 item_article_head：标题 20sp bold、meta 11sp additional_text） ---------- */
+.head { padding: 16px 16px 4px; }
+.head__title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.45;
+  font-weight: 700;
+  color: var(--fg);
+  letter-spacing: 0.1px;
+}
+.head__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+.meta-text { font-size: 11px; color: var(--add); line-height: 1.5; }
+.head__origin {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.head__origin-label { flex: none; color: var(--desc); }
+/* 原文链接：单行省略（IT之家列表元信息风格），完整地址在点击新窗口打开时可见 */
+.head__origin-url { flex: 1 1 auto; min-width: 0; color: var(--link); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* IT之家 BorderTextView 标签：透明底 + 1px 同色描边 + 2px 圆角 + 10px 字 */
+.pill {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  background: transparent;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pill--cat { color: var(--red); }
+.pill--high { color: var(--score-high); }
+.pill--mid { color: var(--score-mid); }
+.pill--low { color: var(--score-low); }
+.pill--conf { color: var(--desc); }
+
+/* ---------- 卡片：IT之家软灰圆角块（内容区 #F5F5F5 / 夜间 #242424） ---------- */
+.card {
+  margin: 10px 12px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.card--body {
+  margin: 8px 0 0;
+  padding: 16px 16px 10px;
+  border-radius: 0;
+  background: var(--bg);
+  border-top: 8px solid var(--line);
+}
+.card__title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg);
+  letter-spacing: 0.2px;
+}
+.card--body .card__title { margin-bottom: 4px; }
+.card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 4px;
+}
+.card__head .card__title { margin-bottom: 0; }
+.card__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.card__note { margin: 8px 0 0; font-size: 12px; line-height: 1.6; color: var(--add); }
+.card__error { margin: 8px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--score-low); }
+
+.btn {
+  border: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  background: var(--btn-light);
+  color: var(--fg);
+}
+.btn--primary { background: var(--red); color: #FFFFFF; }
+.btn--ghost { background: var(--btn-light); color: var(--fg); }
+.btn[disabled] { opacity: 0.55; }
+
+/* ---------- AI 摘要 ---------- */
+.ai-text { margin: 0; font-size: 15px; line-height: 1.72; color: var(--fg); white-space: pre-wrap; }
+
+/* ---------- 关键信息 ---------- */
+.fields { margin: 0; padding: 0; }
+.field {
+  display: flex;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-bottom: 0.5px solid var(--line);
+}
+.field:last-child { border-bottom: none; padding-bottom: 2px; }
+.field__label {
+  flex: none;
+  width: 88px;
+  padding-right: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--desc);
+}
+.field__value {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg);
+  word-break: break-word;
+}
+.field__empty { color: var(--add); }
+.field__badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  background: transparent;
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.field__badge--ok { color: var(--score-high); }
+.field__badge--warn { color: var(--score-mid); }
+.field__toggle {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--link);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ---------- 标签 ---------- */
+.tags { display: flex; flex-wrap: wrap; margin: 0 -4px; }
+.tag {
+  margin: 0 8px 8px 0;
+  padding: 3px 10px;
+  border: 1px solid var(--chip-border);
+  border-radius: 15px;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--desc);
+}
+.tag__score { margin-left: 4px; font-size: 11.5px; color: var(--add); }
+
+/* ---------- 申报准备清单 ---------- */
+.checklist { list-style: none; margin: 0; padding: 0; }
+.checklist__item {
+  display: flex;
+  align-items: flex-start;
+  padding: 9px 0;
+  border-bottom: 0.5px solid var(--line);
+}
+.checklist__item:last-child { border-bottom: none; }
+.checklist__index {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  margin-right: 8px;
+  border-radius: 10px;
+  background: rgba(210, 34, 34, 0.1);
+  color: var(--red);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+html[data-theme="dark"] .checklist__index { background: rgba(249, 84, 85, 0.18); }
+.checklist__body { flex: 1; min-width: 0; }
+.checklist__text { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--fg); }
+.checklist__source { margin: 4px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--desc); }
+.checklist__badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.basis {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  background: transparent;
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.basis--excerpt { color: var(--score-high); }
+.basis--suggested { color: var(--score-mid); }
+
+/* ---------- 正文（IT之家文章正文阅读排版 + 抓取网页内容移动端适配） ---------- */
+.toc {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.toc__label { display: block; margin-bottom: 2px; font-size: 12px; color: var(--desc); }
+.toc__item {
+  display: block;
+  width: 100%;
+  padding: 5px 0;
+  border: none;
+  background: none;
+  text-align: left;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--link);
+}
+.toc__item--sub { padding-left: 14px; font-size: 13px; color: var(--desc); }
+
+.body {
+  font-size: 17px;
+  line-height: 1.85;
+  color: var(--fg);
+  letter-spacing: 0.2px;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  -webkit-text-size-adjust: 100%;
+}
+.body > :first-child { margin-top: 0; }
+.body > :last-child { margin-bottom: 0; }
+.body p { margin: 0 0 16px; }
+.body > p:empty { display: none; }
+/* 段落末尾的 <br>（含 <p><span>文字<br></span></p>）会多出一整行空白：直接隐藏 */
+.body p br:last-child { display: none; }
+.body h1, .body h2 { margin: 22px 0 10px; font-size: 19px; line-height: 1.45; font-weight: 700; }
+.body h3, .body h4 { margin: 18px 0 8px; font-size: 17px; line-height: 1.45; font-weight: 700; }
+.body h5, .body h6 { margin: 14px 0 6px; font-size: 16px; line-height: 1.45; font-weight: 700; }
+/* 抓取网页常见内联样式归一：字号 / 行高 / 字体统一为阅读字号，颜色跟随日夜间主题，清掉写死背景 */
+.body p, .body div, .body section, .body article, .body span, .body font,
+.body li, .body strong, .body b, .body em, .body i, .body u, .body small {
+  font-size: inherit !important;
+  line-height: inherit !important;
+  font-family: inherit !important;
+  color: inherit !important;
+  background-color: transparent !important;
+}
+.body .table-wrap { margin: 14px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.body table { border-collapse: collapse; margin: 0; width: auto; max-width: none; }
+.body th, .body td {
+  padding: 7px 10px;
+  border: 0.5px solid var(--chip-border);
+  font-size: 13px !important;
+  line-height: 1.6 !important;
+  color: inherit !important;
+  word-break: break-word;
+  min-width: 3em;
+}
+.body th { background: var(--soft) !important; font-weight: 700; }
+/* 抓取的表格单元格里常套着 <p>：去掉默认段距，否则每格都被撑得很高 */
+.body td p, .body th p { margin: 0; }
+.body img {
+  display: block;
+  max-width: 100% !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 14px auto;
+  border-radius: 4px;
+  background: var(--soft);
+}
+.body figure { margin: 14px 0; }
+.body figure img { margin: 0 auto; }
+.body figcaption { margin-top: 6px; font-size: 12.5px !important; line-height: 1.55 !important; color: var(--add) !important; text-align: center; }
+.body a { color: var(--link) !important; text-decoration: none; word-break: break-all; }
+.body blockquote {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--red);
+  border-radius: 0 6px 6px 0;
+  background: var(--soft) !important;
+  color: var(--desc) !important;
+}
+.body blockquote p { color: inherit !important; }
+.body ul, .body ol { margin: 0 0 16px; padding-left: 22px; }
+.body li { margin: 4px 0; }
+.body pre {
+  margin: 14px 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--soft) !important;
+  font-size: 13px !important;
+  line-height: 1.65 !important;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-x: auto;
+}
+.body code, .body kbd, .body samp { font-family: Menlo, Consolas, monospace !important; font-size: 0.92em !important; word-break: break-all; }
+.body pre code { font-size: 13px !important; }
+.body iframe, .body video, .body embed, .body object {
+  display: block;
+  max-width: 100% !important;
+  width: 100% !important;
+  margin: 14px auto;
+  border: none;
+  border-radius: 6px;
+  background: #000;
+}
+.body hr { border: none; border-top: 0.5px solid var(--line); margin: 18px 0; }
+
+/* ---------- 同分类公告 ---------- */
+.related__item {
+  padding: 10px 0;
+  border-bottom: 0.5px solid var(--line);
+}
+.related__item:last-child { border-bottom: none; padding-bottom: 2px; }
+.related__title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  color: var(--fg);
+}
+.related__meta { margin: 0; font-size: 11.5px; color: var(--add); }
+
+.foot-space { height: 28px; }
+
+/* ---------- 申报清单弹窗（底部弹层，顶部 15dp 圆角，同 IT之家底部面板） ---------- */
+.modal {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.modal__mask { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--mask); }
+.modal__sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: 82vh;
+  border-radius: 15px 15px 0 0;
+  background: var(--bg);
+}
+.modal__head { display: flex; align-items: center; padding: 14px 16px 8px; }
+.modal__title { flex: 1; margin: 0; font-size: 16px; font-weight: 700; color: var(--fg); }
+.modal__close { border: none; background: none; padding: 4px 0 4px 12px; font-size: 14px; color: var(--desc); }
+.modal__sub {
+  margin: 0 16px 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--desc);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.modal__body { flex: 1; overflow-y: auto; padding: 0 16px; -webkit-overflow-scrolling: touch; }
+.modal__body .checklist__text { font-size: 14px; }
+.modal__footer { display: flex; gap: 10px; padding: 10px 16px 14px; border-top: 0.5px solid var(--line); }
+.modal__footer .btn { flex: 1; height: 42px; font-size: 15px; border-radius: 8px; }
+body.modal-open { overflow: hidden; }
+
+/* ---------- 弹层动效（底部面板滑入 / 滑出 + 遮罩淡入淡出，对齐 IT之家底部弹层观感） ---------- */
+@keyframes modalMaskIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modalMaskOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes modalSheetIn { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes modalSheetOut { from { transform: translateY(0); } to { transform: translateY(100%); } }
+.modal:not([hidden]) .modal__mask { animation: modalMaskIn 0.22s ease-out both; }
+.modal:not([hidden]) .modal__sheet { animation: modalSheetIn 0.28s cubic-bezier(0.2, 0, 0, 1) both; }
+.modal.modal--closing .modal__mask { animation: modalMaskOut 0.18s ease-in both; }
+.modal.modal--closing .modal__sheet {
+  animation: modalSheetOut 0.2s cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal:not([hidden]) .modal__mask,
+  .modal:not([hidden]) .modal__sheet,
+  .modal.modal--closing .modal__mask,
+  .modal.modal--closing .modal__sheet { animation-duration: 0.01s; }
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IT之家我的页：右上操作胶囊底（对应 shape_me_check_in_btn_bg：左侧全圆角、右侧贴屏幕边） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/content_foreground" />
+    <corners
+        android:topLeftRadius="22dp"
+        android:bottomLeftRadius="22dp" />
+</shape>
