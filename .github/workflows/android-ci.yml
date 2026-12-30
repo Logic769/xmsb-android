@@ -23,6 +23,9 @@ jobs:
           cache: gradle
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # 默认值包含已从 SDK 仓库移除的 'tools'，只装 platform-tools；其余组件在下一步显式安装
+          packages: platform-tools
       - name: Install Android SDK components
         run: |
           yes | sdkmanager --licenses > /dev/null || true
