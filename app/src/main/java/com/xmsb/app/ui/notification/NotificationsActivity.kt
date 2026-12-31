@@ -17,7 +17,11 @@ import com.xmsb.app.data.SessionBus
 import com.xmsb.app.data.model.NotificationItem
 import com.xmsb.app.databinding.ActivityNotificationsBinding
 import com.xmsb.app.ui.article.ArticleActivity
+import com.xmsb.app.ui.common.UiAnnouncer
+import com.xmsb.app.ui.common.UiCopy
+import com.xmsb.app.ui.common.UiStateBinder
 import com.xmsb.app.ui.login.LoginActivity
+import com.xmsb.app.util.NetworkWatcher
 import kotlinx.coroutines.launch
 
 /**
@@ -38,6 +42,9 @@ class NotificationsActivity : AppCompatActivity() {
     private lateinit var adapter: NotificationAdapter
     private var firstStart = true
     private var lastEventId = -1L
+    private val stateAnnouncer = UiAnnouncer()
+    private val emptyStateAnnouncer = UiAnnouncer()
+    private var networkWatcher: NetworkWatcher? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +59,10 @@ class NotificationsActivity : AppCompatActivity() {
         binding.swipeRefresh.setColorSchemeResources(R.color.ithome_red)
         binding.swipeRefresh.setOnRefreshListener { viewModel.refresh() }
 
-        adapter = NotificationAdapter { item -> openItem(item) }
+        adapter = NotificationAdapter(
+            onClick = { item -> openItem(item) },
+            onRetry = { item -> viewModel.retryMarkRead(item.id) },
+        )
         binding.rvList.layoutManager = LinearLayoutManager(this)
         binding.rvList.adapter = adapter
         binding.rvList.itemAnimator = null
@@ -90,6 +100,23 @@ class NotificationsActivity : AppCompatActivity() {
         } else {
             viewModel.load()
         }
+        if (networkWatcher == null) {
+            networkWatcher = NetworkWatcher(this) {
+                if (viewModel.state.value.error != null) viewModel.load()
+            }
+        }
+        networkWatcher?.start()
+    }
+
+    override fun onStop() {
+        networkWatcher?.stop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        networkWatcher?.stop()
+        networkWatcher = null
+        super.onDestroy()
     }
 
     private fun openItem(item: NotificationItem) {
@@ -124,42 +151,53 @@ class NotificationsActivity : AppCompatActivity() {
     private fun render(state: NotificationsViewModel.UiState) {
         val b = binding
         b.swipeRefresh.isRefreshing = state.refreshing
-        adapter.submit(state.items)
+        adapter.submit(state.items, state.pendingReadIds, state.readFailures)
 
         val empty = state.items.isEmpty()
         b.llState.visibility = if (empty) View.VISIBLE else View.GONE
         b.rvList.visibility = if (empty) View.GONE else View.VISIBLE
         if (empty) {
-            when {
-                state.loading -> {
-                    b.tvStateTitle.text = "加载中…"
-                    b.tvStateDesc.text = ""
-                    b.tvStateDesc.visibility = View.GONE
-                    b.btnRetry.visibility = View.GONE
-                }
-                state.error != null -> {
-                    b.tvStateTitle.text = "加载消息失败"
-                    b.tvStateDesc.text = state.error
-                    b.tvStateDesc.visibility = View.VISIBLE
-                    b.btnRetry.visibility = View.VISIBLE
-                }
-                else -> {
-                    b.tvStateTitle.text = "暂无新消息"
-                    b.tvStateDesc.text = "新分析出的项目申报类公告会出现在这里。"
-                    b.tvStateDesc.visibility = View.VISIBLE
-                    b.btnRetry.visibility = View.GONE
-                }
+            val presentation = when {
+                state.loading -> UiCopy.present(true, false, null)
+                state.error != null -> UiCopy.present(
+                    loading = false,
+                    hasContent = false,
+                    error = null,
+                    errorMessage = state.error,
+                    errorPhase = state.errorPhase,
+                )
+                else -> UiCopy.present(
+                    loading = false,
+                    hasContent = false,
+                    error = null,
+                    emptyTitle = "暂无新消息",
+                    emptyDescription = "新分析出的项目申报类公告会出现在这里。",
+                )
             }
+            UiStateBinder.bind(
+                b.tvStateTitle,
+                b.tvStateDesc,
+                b.btnRetry,
+                presentation,
+                announcer = emptyStateAnnouncer,
+            )
         }
 
         b.tvReadAll.visibility = if (state.unread > 0) View.VISIBLE else View.GONE
         b.tvReadAll.isEnabled = !state.readAllBusy
+        b.tvReadAll.contentDescription = if (state.unread > 0) "全部标为已读，当前 ${state.unread} 条未读" else "全部已读"
         b.tvReadAll.text = if (state.readAllBusy) "处理中…" else "全部已读"
 
         val overflow = state.total > state.items.size
-        b.tvFooter.visibility = if (overflow && !empty) View.VISIBLE else View.GONE
-        if (overflow) {
-            b.tvFooter.text = "仅显示最近 ${state.items.size} 条，共 ${state.total} 条"
+        val stale = if (!empty && state.error != null) UiCopy.staleText(null, state.error) else null
+        val footerText = listOfNotNull(
+            stale,
+            if (overflow && !empty) "仅显示最近 ${state.items.size} 条，共 ${state.total} 条" else null,
+        ).joinToString(" · ")
+        b.tvFooter.visibility = if (footerText.isNotEmpty()) View.VISIBLE else View.GONE
+        b.tvFooter.text = footerText
+        if (footerText.isNotEmpty() && stateAnnouncer.shouldAnnounce(footerText)) {
+            b.tvFooter.announceForAccessibility(footerText)
         }
 
         val event = state.event

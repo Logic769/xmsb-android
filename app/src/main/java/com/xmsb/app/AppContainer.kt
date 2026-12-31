@@ -9,6 +9,7 @@ import com.xmsb.app.data.remote.HttpsOnlyInterceptor
 import com.xmsb.app.data.repo.ArticleRepository
 import com.xmsb.app.data.repo.AdminRepository
 import com.xmsb.app.data.repo.AuthRepository
+import com.xmsb.app.data.repo.JobRepository
 import com.xmsb.app.data.repo.MeRepository
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -87,4 +88,5 @@ class AppContainer(context: Context) {
     val articleRepository: ArticleRepository = ArticleRepository(api, longApi, json)
     val meRepository: MeRepository = MeRepository(api, json)
     val adminRepository: AdminRepository = AdminRepository(api, json)
+    val jobRepository: JobRepository = JobRepository(api, json)
 }

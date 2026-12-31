@@ -10,6 +10,7 @@ import com.xmsb.app.data.model.OperationLog
 import com.xmsb.app.data.model.User
 import com.xmsb.app.data.remote.ApiService
 import com.xmsb.app.data.remote.apiCallFull
+import com.xmsb.app.data.remote.apiCallWithRetry
 import com.xmsb.app.ui.admin.AdminFailure
 import com.xmsb.app.ui.admin.toAdminFailure
 import kotlinx.serialization.json.Json
@@ -45,12 +46,12 @@ class AdminRepository(
 ) {
 
     suspend fun stats(days: Int): Result<AdminStats> =
-        apiCallFull(json) { api.adminStats(days) }.map { env ->
+        apiCallWithRetry(json) { api.adminStats(days) }.map { env ->
             env.data ?: AdminStats(days = days)
         }
 
     suspend fun sites(): Result<AdminPage<AdminSite>> =
-        apiCallFull(json) { api.adminSites() }.map { env ->
+        apiCallWithRetry(json) { api.adminSites() }.map { env ->
             page(env, requestedLimit = 0, requestedOffset = 0)
         }
 
@@ -61,7 +62,7 @@ class AdminRepository(
         limit: Int,
         offset: Int,
     ): Result<AdminPage<User>> =
-        apiCallFull(json) { api.adminUsers(q, role, status, limit, offset) }.map { env ->
+        apiCallWithRetry(json) { api.adminUsers(q, role, status, limit, offset) }.map { env ->
             page(env, requestedLimit = limit, requestedOffset = offset)
         }
 
@@ -73,7 +74,7 @@ class AdminRepository(
         limit: Int,
         offset: Int,
     ): Result<AdminPage<OperationLog>> =
-        apiCallFull(json) {
+        apiCallWithRetry(json) {
             api.adminOperationLogs(action, username, dateFrom, dateTo, limit, offset)
         }.map { env ->
             page(env, requestedLimit = limit, requestedOffset = offset)

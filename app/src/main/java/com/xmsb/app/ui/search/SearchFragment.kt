@@ -32,6 +32,7 @@ import com.xmsb.app.constants.Categories
 import com.xmsb.app.constants.SourceNames
 import com.xmsb.app.databinding.FragmentSearchBinding
 import com.xmsb.app.databinding.SheetSearchFilterBinding
+import com.xmsb.app.ui.common.UiAnnouncer
 import com.xmsb.app.ui.category.isRangeInverted
 import com.xmsb.app.ui.main.MainActivity
 import kotlinx.coroutines.launch
@@ -80,6 +81,7 @@ class SearchFragment : Fragment() {
     private var emptyAction: (() -> Unit)? = null
     /** 翻页后待滚动到结果列表顶部（等新一页加载完、loading 条消失后再滚） */
     private var pendingResultsScroll = false
+    private val statusAnnouncer = UiAnnouncer()
 
     /** 底部筛选面板的未提交草稿：关闭丢弃、确定一次性应用。 */
     private data class FilterDraft(
@@ -661,12 +663,7 @@ class SearchFragment : Fragment() {
             state.loading -> "正在检索…"
             invalid -> "时间范围无效"
             state.error != null -> "检索失败"
-            state.submitted.isNotEmpty() -> {
-                val total = viewModel.totalCount(state)
-                if (total == 0) "没有找到相关公告" else "共找到 $total 条结果"
-            }
-            browseCategory.isNotEmpty() -> "「${Categories.name(browseCategory)}」共 ${state.browseTotal} 篇文章"
-            else -> ""
+            else -> viewModel.headline(state)
         }
         // 空闲态（尚无关键词 / 浏览大类）：不显示占位标题，让筛选栏只剩右侧「筛选」入口
         b.tvStatus.visibility = if (headline.isEmpty()) View.GONE else View.VISIBLE
@@ -683,6 +680,8 @@ class SearchFragment : Fragment() {
             invalid || state.error != null -> viewModel.statusText(state)
             else -> {
                 val extras = mutableListOf<String>()
+                val scopeText = viewModel.resultScopeText(state)
+                if (scopeText.isNotEmpty()) extras += scopeText
                 val otherFilters = viewModel.filterSummary(state)
                     .split("，")
                     .filter { it.isNotBlank() && !(browseCategory.isNotEmpty() && it.startsWith("分类 ")) }
@@ -694,6 +693,10 @@ class SearchFragment : Fragment() {
         }
         b.tvStatusDetail.text = detail
         b.tvStatusDetail.visibility = if (hasQuery && detail.isNotEmpty()) View.VISIBLE else View.GONE
+        if (hasQuery && !state.loading && headline.isNotEmpty()) {
+            val message = if (detail.isNotEmpty()) "$headline；$detail" else headline
+            if (statusAnnouncer.shouldAnnounce(message)) b.tvStatus.announceForAccessibility(message)
+        }
 
         b.pbLoading.visibility = if (state.loading) View.VISIBLE else View.GONE
 

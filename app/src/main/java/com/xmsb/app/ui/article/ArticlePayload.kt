@@ -5,6 +5,7 @@ import com.xmsb.app.constants.SourceNames
 import com.xmsb.app.data.model.ArticleChecklist
 import com.xmsb.app.data.model.ArticleDetail
 import com.xmsb.app.data.model.ArticleSummary
+import com.xmsb.app.data.model.DetailTag
 import com.xmsb.app.data.model.TagDef
 import com.xmsb.app.util.displayPublishedAt
 import com.xmsb.app.util.formatDateTime
@@ -90,10 +91,27 @@ fun isChecklistApplicable(detail: ArticleDetail): Boolean {
 fun canGenerateChecklist(detail: ArticleDetail, applicable: Boolean): Boolean =
     applicable &&
         detail.extractions.containsKey("project_application") &&
-        !detail.body.isNullOrBlank()
+        !(detail.body ?: detail.content).isNullOrBlank()
 
 fun buildTagLabel(tagId: String, tagDefs: List<TagDef>): String =
     tagDefs.firstOrNull { it.id == tagId }?.name?.takeIf { it.isNotBlank() } ?: tagId
+
+fun buildTagPayloads(tags: List<DetailTag>, tagDefs: List<TagDef>): List<TagPayload> = tags.map { tag ->
+    TagPayload(
+        name = buildTagLabel(tag.tag, tagDefs),
+        percent = scorePercent(tag.confidence) ?: 0,
+        evidence = tag.evidence,
+    )
+}
+
+fun buildRelatedPayloads(related: List<ArticleSummary>): List<RelatedPayload> = related.map { item ->
+    val meta = listOfNotNull(
+        Categories.name(item.category).takeIf { it.isNotEmpty() },
+        SourceNames.name(item.source),
+        formatRelativeTime(displayPublishedAt(item.publishedAt, item.publishedAtUtc)),
+    ).joinToString(" · ")
+    RelatedPayload(articleId = item.articleId, title = item.title.ifBlank { "（无标题）" }, meta = meta)
+}
 
 fun buildChecklistPayload(
     checklist: ArticleChecklist?,
@@ -128,7 +146,8 @@ fun buildArticlePayload(
     // AI 要素摘要：优先 value_band=high，缺失时回退百分制 ≥80；且理由非空
     val aiSummary = if (isHighValue(score, detail.valueBand) && reason.isNotEmpty()) reason else null
     val rawHtml = detail.bodyHtml?.trim().orEmpty()
-    val bodyHtml = if (rawHtml.isNotEmpty()) rawHtml else fallbackBodyHtml(detail.body.orEmpty())
+    val bodyText = detail.body?.takeIf { it.isNotBlank() } ?: detail.content.orEmpty()
+    val bodyHtml = if (rawHtml.isNotEmpty()) rawHtml else fallbackBodyHtml(bodyText)
     return ArticlePayload(
         title = detail.title.ifBlank { "（无标题）" },
         sourceName = SourceNames.name(detail.source),
@@ -149,24 +168,11 @@ fun buildArticlePayload(
                 confidencePercent = row.confidencePercent,
             )
         },
-        tags = detail.tags.map { tag ->
-            TagPayload(
-                name = buildTagLabel(tag.tag, tagDefs),
-                percent = scorePercent(tag.confidence) ?: 0,
-                evidence = tag.evidence,
-            )
-        },
+        tags = buildTagPayloads(detail.tags, tagDefs),
         checklist = checklist,
         bodyHtml = bodyHtml,
         bodyEmpty = bodyHtml.isBlank(),
-        related = related.map { item ->
-            val meta = listOfNotNull(
-                Categories.name(item.category).takeIf { it.isNotEmpty() },
-                SourceNames.name(item.source),
-                formatRelativeTime(displayPublishedAt(item.publishedAt, item.publishedAtUtc)),
-            ).joinToString(" · ")
-            RelatedPayload(articleId = item.articleId, title = item.title.ifBlank { "（无标题）" }, meta = meta)
-        },
+        related = buildRelatedPayloads(related),
         favorited = favorited,
         url = detail.url.trim(),
     )

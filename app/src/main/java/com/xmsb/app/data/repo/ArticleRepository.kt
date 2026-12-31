@@ -1,6 +1,7 @@
 package com.xmsb.app.data.repo
 
 import com.xmsb.app.data.model.ApiException
+import com.xmsb.app.data.model.BizCode
 import com.xmsb.app.data.model.ArticleChecklist
 import com.xmsb.app.data.model.ArticleDetail
 import com.xmsb.app.data.model.ArticleSummary
@@ -11,13 +12,19 @@ import com.xmsb.app.data.model.FavoriteRequest
 import com.xmsb.app.data.model.FavoriteResponse
 import com.xmsb.app.data.model.HistoryRequest
 import com.xmsb.app.data.model.IndustryDef
+import com.xmsb.app.data.model.PageMeta
+import com.xmsb.app.data.model.PageScopes
 import com.xmsb.app.data.model.SearchPayload
+import com.xmsb.app.data.model.normalizeTotalScope
+import com.xmsb.app.data.model.parsePageMeta
 import com.xmsb.app.data.model.SourceStat
 import com.xmsb.app.data.model.TagDef
 import com.xmsb.app.data.model.TodoItem
 import com.xmsb.app.data.remote.ApiService
 import com.xmsb.app.data.remote.apiCall
-import com.xmsb.app.data.remote.apiCallFull
+import com.xmsb.app.data.remote.apiCallRetry
+import com.xmsb.app.data.remote.apiCallWithRetry
+import com.xmsb.app.data.remote.requireData
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -43,7 +50,28 @@ data class ArticlePage(
     val limit: Int,
     val offset: Int,
     val undatedExcluded: Int,
-)
+    /** 契约 v2 分页口径：exact | lower_bound；缺失 scope 视为未声明精确总数。 */
+    val totalScope: String? = null,
+    val count: Int? = null,
+    val hasMore: Boolean? = null,
+    val asOf: String? = null,
+) {
+    val pageMeta: PageMeta
+        get() = PageMeta(
+            total = total,
+            count = count,
+            limit = limit,
+            offset = offset,
+            hasMore = hasMore,
+            totalScope = totalScope,
+            asOf = asOf,
+        )
+
+    /** 仅显式 exact 为精确总数；lower_bound/未知/缺失均保守。 */
+    fun isLowerBound(): Boolean = normalizeTotalScope(totalScope) != PageScopes.EXACT
+
+    fun effectiveHasMore(): Boolean? = pageMeta.effectiveHasMore(count ?: items.size)
+}
 
 data class RecommendationResult(
     val items: List<ArticleSummary>,
@@ -105,7 +133,7 @@ class ArticleRepository(
 ) {
 
     suspend fun listArticles(query: ArticleQuery): Result<ArticlePage> {
-        val result = apiCallFull(json) {
+        val result = apiCallWithRetry(json) {
             api.listArticles(
                 category = query.category,
                 tag = null,
@@ -120,19 +148,24 @@ class ArticleRepository(
             )
         }
         return result.map { env ->
-            val meta = env.meta
+            val items = env.data ?: emptyList()
+            val meta = parsePageMeta(env.meta)
             ArticlePage(
-                items = env.data ?: emptyList(),
-                total = meta.intOr("total", 0),
-                limit = meta.intOr("limit", query.limit),
-                offset = meta.intOr("offset", query.offset),
-                undatedExcluded = meta.intOr("undated_excluded", 0),
+                items = items,
+                total = meta.total,
+                limit = meta.limit ?: query.limit,
+                offset = meta.offset ?: query.offset,
+                undatedExcluded = env.meta.intOr("undated_excluded", 0),
+                totalScope = meta.totalScope,
+                count = meta.count ?: items.size,
+                hasMore = meta.hasMore,
+                asOf = meta.asOf,
             )
         }
     }
 
     suspend fun recommendations(limit: Int = 10): Result<RecommendationResult> =
-        apiCallFull(json) { api.recommendations(limit) }.map { env ->
+        apiCallWithRetry(json) { api.recommendations(limit) }.map { env ->
             RecommendationResult(
                 items = env.data ?: emptyList(),
                 personalized = env.meta.boolOr("personalized", false),
@@ -140,24 +173,29 @@ class ArticleRepository(
         }
 
     suspend fun todos(limit: Int = 5): Result<TodoResult> =
-        apiCallFull(json) { api.todos(limit) }.map { env ->
+        apiCallWithRetry(json) { api.todos(limit) }.map { env ->
             TodoResult(
                 items = env.data ?: emptyList(),
                 total = env.meta.intOr("total", env.data?.size ?: 0),
             )
         }
 
-    suspend fun categories(): Result<List<CategoryDef>> = apiCall(json) { api.categories() }
+    suspend fun categories(): Result<List<CategoryDef>> =
+        apiCallRetry(json) { api.categories() }.map { it ?: emptyList() }
 
-    suspend fun categoryStats(): Result<List<CategoryStat>> = apiCall(json) { api.categoryStats() }
+    suspend fun categoryStats(): Result<List<CategoryStat>> =
+        apiCallRetry(json) { api.categoryStats() }.map { it ?: emptyList() }
 
-    suspend fun sources(): Result<List<SourceStat>> = apiCall(json) { api.sources() }
+    suspend fun sources(): Result<List<SourceStat>> =
+        apiCallRetry(json) { api.sources() }.map { it ?: emptyList() }
 
-    suspend fun industries(): Result<List<IndustryDef>> = apiCall(json) { api.industries() }
+    suspend fun industries(): Result<List<IndustryDef>> =
+        apiCallRetry(json) { api.industries() }.map { it ?: emptyList() }
 
-    suspend fun tags(): Result<List<TagDef>> = apiCall(json) { api.tags() }
+    suspend fun tags(): Result<List<TagDef>> =
+        apiCallRetry(json) { api.tags() }.map { it ?: emptyList() }
 
-    suspend fun search(query: SearchQuery): Result<SearchPayload> = apiCall(json) {
+    suspend fun search(query: SearchQuery): Result<SearchPayload> = apiCallRetry(json) {
         api.search(
             q = query.q,
             perCategory = query.perCategory,
@@ -170,29 +208,48 @@ class ArticleRepository(
             valueBand = query.valueBand,
             sort = query.sort,
         )
-    }
+    }.requireData("服务端未返回检索结果")
 
     // ---- M4：公告详情 / 清单 / 收藏 ----
 
     suspend fun articleDetail(articleId: String): Result<ArticleDetail> =
-        apiCall(json) { api.articleDetail(articleId) }
+        apiCallRetry(json) { api.articleDetail(articleId) }
+            .requireData("服务端未返回文章详情")
 
     /** 无清单时后端返回 404（checklist_not_found）：按「没有清单」处理，不算失败。 */
     suspend fun checklist(articleId: String): Result<ArticleChecklist?> {
-        val result = apiCallFull(json) { api.checklist(articleId) }
+        val result = apiCallWithRetry(json) { api.checklist(articleId) }
         val error = result.exceptionOrNull()
-        if (error is ApiException && error.httpStatus == 404) return Result.success(null)
-        return result.map { it.data as ArticleChecklist }
+        // 只有明确的「清单不存在」（40402 / checklist_not_found）才当成没有清单；
+        // 40401 文章不存在、裸 404 等其它 404 必须继续作为失败抛出（不吞成空清单）。
+        if (error is ApiException && error.httpStatus == 404 &&
+            (error.code == BizCode.CHECKLIST_NOT_FOUND || error.machineCode == "checklist_not_found")
+        ) {
+            return Result.success(null)
+        }
+        if (error != null) {
+            return Result.failure(error as? ApiException ?: ApiException(BizCode.SERVER_ERROR, "请求失败"))
+        }
+        val data = result.getOrNull()?.data
+        return if (data != null) {
+            Result.success(data)
+        } else {
+            Result.failure(ApiException(BizCode.SERVER_ERROR, "服务端未返回清单"))
+        }
     }
 
     suspend fun generateChecklist(articleId: String, force: Boolean): Result<ArticleChecklist> =
         apiCall(json) { longApi.generateChecklist(articleId, ChecklistGenerateRequest(force)) }
+            .requireData("服务端未返回申报清单")
 
+    // 收藏/取消收藏属于写操作：204/空 data 视为成功（回退为本地请求状态，不按失败处理）
     suspend fun addFavorite(articleId: String): Result<FavoriteResponse> =
         apiCall(json) { api.addFavorite(FavoriteRequest(articleId)) }
+            .map { it ?: FavoriteResponse(articleId = articleId, favorite = true) }
 
     suspend fun removeFavorite(articleId: String): Result<FavoriteResponse> =
         apiCall(json) { api.removeFavorite(articleId) }
+            .map { it ?: FavoriteResponse(articleId = articleId, favorite = false, removed = null) }
 
     /** 打开详情时静默记录浏览历史：失败不影响阅读，不向上暴露错误。 */
     suspend fun recordHistory(articleId: String) {

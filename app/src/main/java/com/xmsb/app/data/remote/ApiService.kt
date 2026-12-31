@@ -9,6 +9,8 @@ import com.xmsb.app.data.model.AdminStats
 import com.xmsb.app.data.model.ArticleChecklist
 import com.xmsb.app.data.model.ArticleDetail
 import com.xmsb.app.data.model.ArticleSummary
+import com.xmsb.app.data.model.BatchDeleteRequest
+import com.xmsb.app.data.model.BatchDeleteResponse
 import com.xmsb.app.data.model.CategoryDef
 import com.xmsb.app.data.model.CategoryStat
 import com.xmsb.app.data.model.ChangePasswordRequest
@@ -21,6 +23,7 @@ import com.xmsb.app.data.model.FavoriteResponse
 import com.xmsb.app.data.model.HistoryItem
 import com.xmsb.app.data.model.HistoryRequest
 import com.xmsb.app.data.model.IndustryDef
+import com.xmsb.app.data.model.JobInfo
 import com.xmsb.app.data.model.LoginRequest
 import com.xmsb.app.data.model.LoginResponse
 import com.xmsb.app.data.model.LogoutResponse
@@ -142,6 +145,13 @@ interface ApiService {
     @DELETE("v1/me/favorites/{articleId}")
     suspend fun removeFavorite(@Path("articleId") articleId: String): ApiEnvelope<FavoriteResponse>
 
+    /** WP9 契约 v2 批量删除收藏（单事务；Idempotency-Key 同 key 重放原结果）。 */
+    @POST("v1/me/favorites/batch-delete")
+    suspend fun batchDeleteFavorites(
+        @Body body: BatchDeleteRequest,
+        @Header("Idempotency-Key") idempotencyKey: String,
+    ): ApiEnvelope<BatchDeleteResponse>
+
     // ---- M5：个人中心（收藏 / 历史 / 偏好）与站内通知 ----
 
     @GET("v1/me/favorites")
@@ -232,4 +242,25 @@ interface ApiService {
 
     @POST("v1/admin/users/{userId}/reset-password")
     suspend fun adminResetPassword(@Path("userId") userId: Int): ApiEnvelope<AdminResetPasswordResponse>
+
+    // ---- 异步作业（WP4 兼容增量字段；202 只代表已接收，需轮询到终态） ----
+
+    @POST("v1/jobs")
+    suspend fun submitJob(
+        @Body body: JsonObject,
+        @Header("Idempotency-Key") idempotencyKey: String?,
+    ): ApiEnvelope<JobInfo>
+
+    @GET("v1/jobs/{jobId}")
+    suspend fun getJob(@Path("jobId") jobId: String): ApiEnvelope<JobInfo>
+
+    @GET("v1/jobs")
+    suspend fun listJobs(
+        @Query("limit") limit: Int,
+        @Query("offset") offset: Int,
+        @Query("status") status: String?,
+    ): ApiEnvelope<List<JobInfo>>
+
+    @POST("v1/jobs/{jobId}/resume")
+    suspend fun resumeJob(@Path("jobId") jobId: String): ApiEnvelope<JobInfo>
 }

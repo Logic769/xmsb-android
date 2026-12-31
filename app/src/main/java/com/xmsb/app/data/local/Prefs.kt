@@ -11,10 +11,9 @@ import kotlinx.serialization.json.Json
  * 本地会话与设置（对齐 IT之家：SharedPreferences）。
  * 只存 token 与用户快照，不存密码/密钥；后面可叠一层 Keystore 加密。
  */
-class Prefs(context: Context) {
+class Prefs(private val sp: SharedPreferences) {
 
-    private val sp: SharedPreferences =
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.getSharedPreferences(NAME, Context.MODE_PRIVATE))
 
     var token: String?
         get() = sp.getString(KEY_TOKEN, null)
@@ -44,6 +43,8 @@ class Prefs(context: Context) {
         sp.edit()
             .remove(KEY_TOKEN)
             .remove(KEY_USER)
+            // 搜索历史属于用户作用域数据：显式退出 / 401 会话失效 / 切换账号时一并清理
+            .remove(KEY_SEARCH_HISTORY)
             .remove(KEY_NOTIFY_LAST_UNREAD)
             .remove(KEY_NOTIFY_LAST_ID)
             .remove(KEY_NOTIFY_PERM_ASKED)
@@ -126,7 +127,7 @@ class Prefs(context: Context) {
         sp.edit().putString(KEY_SEARCH_HISTORY, text).apply()
     }
 
-    /** 清空本地搜索历史：仅在显式退出登录时调用；401 会话过期不清设备历史。 */
+    /** 清空本地搜索历史；clearSession() 也会移除，确保 401/切换账号不残留上一位用户数据。 */
     fun clearSearchHistory() {
         sp.edit().remove(KEY_SEARCH_HISTORY).apply()
     }

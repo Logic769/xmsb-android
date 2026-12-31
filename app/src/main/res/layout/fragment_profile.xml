@@ -14,17 +14,20 @@
     <LinearLayout
         android:id="@+id/llPanelTopBar"
         android:layout_width="match_parent"
-        android:layout_height="50dp"
+        android:layout_height="wrap_content"
+        android:minHeight="50dp"
         android:background="@color/window_background"
         android:gravity="center_vertical"
         android:orientation="horizontal"
+        android:paddingTop="2dp"
         android:paddingEnd="16dp"
+        android:paddingBottom="2dp"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/ivPanelBack"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:contentDescription="返回"
@@ -177,7 +180,8 @@
         <TextView
             android:id="@+id/tvAdmin"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_alignParentEnd="true"
             android:layout_alignParentTop="true"
             android:background="@drawable/bg_me_action_pill"
@@ -372,6 +376,8 @@
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:minHeight="48dp"
                     android:paddingStart="8dp"
                     android:paddingTop="6dp"
                     android:paddingEnd="2dp"
@@ -380,6 +386,24 @@
                     android:textColor="@color/ithome_red"
                     android:textSize="12sp" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvFavNotice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:paddingStart="16dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="6dp"
+                android:textColor="@color/error_text"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <FrameLayout
                 android:layout_width="match_parent"
@@ -399,6 +423,7 @@
                     android:layout_height="match_parent"
                     android:gravity="center"
                     android:orientation="vertical"
+                    android:accessibilityLiveRegion="polite"
                     android:paddingStart="32dp"
                     android:paddingEnd="32dp"
                     android:visibility="gone">
@@ -530,6 +555,8 @@
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:minHeight="48dp"
                     android:paddingStart="8dp"
                     android:paddingTop="6dp"
                     android:paddingEnd="2dp"
@@ -1205,6 +1232,52 @@
                 android:text="关于申报助手"
                 android:textColor="@color/core_text"
                 android:textSize="14sp" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/desc_text" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0.5dp"
+            android:layout_marginStart="52dp"
+            android:background="@color/line" />
+        <LinearLayout
+            android:id="@+id/llSoftwareJobs"
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/common_margin_left_right"
+            android:paddingEnd="@dimen/common_margin_left_right"
+            android:visibility="gone">
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_history"
+                app:tint="@color/me_icon_tint" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_weight="1"
+                android:text="作业状态"
+                android:textColor="@color/core_text"
+                android:textSize="14sp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="管理员"
+                android:textColor="@color/desc_text"
+                android:textSize="12sp" />
             <ImageView
                 android:layout_width="18dp"
                 android:layout_height="18dp"

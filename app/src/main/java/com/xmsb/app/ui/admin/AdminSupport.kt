@@ -11,6 +11,28 @@ internal object AdminUiBus {
     val forbidden = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 }
 
+/** 管理台统一权限状态：写操作遇到 401/403 后保持该状态，按钮不恢复成可重试假象。 */
+enum class AdminAccess {
+    NONE,
+    SESSION_INVALID,
+    PERMISSION_DENIED,
+    ;
+
+    val blocked: Boolean get() = this != NONE
+
+    fun title(): String = when (this) {
+        NONE -> ""
+        SESSION_INVALID -> "登录状态已失效"
+        PERMISSION_DENIED -> "当前账号无管理权限"
+    }
+
+    fun message(): String = when (this) {
+        NONE -> ""
+        SESSION_INVALID -> "请重新登录后再试"
+        PERMISSION_DENIED -> "此操作需要管理员权限，请联系管理员或返回上一页"
+    }
+}
+
 /** 管理端失败分类（public：仓库层写入结果 AdminWriteResult 需要携带它）。 */
 sealed class AdminFailure {
     data object Forbidden : AdminFailure()
@@ -40,6 +62,12 @@ internal fun Throwable.toAdminFailure(fallback: String): AdminFailure = when {
         AdminFailure.Unauthorized
     }
     else -> AdminFailure.Message(message?.takeIf { it.isNotBlank() } ?: fallback)
+}
+
+internal fun AdminFailure.toAdminAccess(): AdminAccess = when (this) {
+    AdminFailure.Forbidden -> AdminAccess.PERMISSION_DENIED
+    AdminFailure.Unauthorized -> AdminAccess.SESSION_INVALID
+    is AdminFailure.Message -> AdminAccess.NONE
 }
 
 internal interface AdminRefreshable {

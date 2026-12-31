@@ -89,22 +89,40 @@ class AuthRepository(
                 Result.success(effective)
             }
         }
+        if (result.isSuccess) {
+            // code=0 但 data:null（204/空响应）：没有可信用户，按未登录/会话失效处理并清理当前会话
+            clearSessionIfCurrent(token, guard.sessionEpoch)
+            return Result.failure(
+                ApiException(BizCode.UNAUTHORIZED, "登录状态已失效，请重新登录"),
+            )
+        }
         val e = result.exceptionOrNull()
         if (e is ApiException && (e.code == BizCode.UNAUTHORIZED || e.httpStatus == 401)) {
             clearSessionIfCurrent(token, guard.sessionEpoch)
         }
-        return result
+        return Result.failure(e ?: ApiException(BizCode.SERVER_ERROR, "会话校验失败"))
     }
 
     suspend fun login(username: String, password: String): Result<User> {
         val result = apiCall(json) { api.login(LoginRequest(username.trim(), password)) }
-        result.onSuccess { resp ->
-            synchronized(sessionLock) {
-                sessionEpoch++
-                prefs.saveSession(resp.token, resp.user, json)
-            }
+        val resp = result.getOrNull()
+        if (resp == null) {
+            // code=0 但 data:null（204/空响应）或原请求失败：按登录失败处理，不写任何会话
+            return Result.failure(
+                result.exceptionOrNull() ?: ApiException(BizCode.SERVER_ERROR, "登录响应缺少会话信息"),
+            )
         }
-        return result.map { it.user }
+        if (resp.token.isBlank() || resp.user.username.isBlank()) {
+            // 缺少 token 或用户快照：不能建立半截会话，按未通过认证/失败处理
+            return Result.failure(ApiException(BizCode.UNAUTHORIZED, "登录响应缺少会话信息"))
+        }
+        synchronized(sessionLock) {
+            sessionEpoch++
+            // 新会话不复用上一位用户的设备级搜索历史（含未走 logout 的异常残留）
+            prefs.clearSearchHistory()
+            prefs.saveSession(resp.token, resp.user, json)
+        }
+        return Result.success(resp.user)
     }
 
     /** 登出：本地立即清理，旧 token 在后台尽力撤销（离线时不阻塞 UI）。 */

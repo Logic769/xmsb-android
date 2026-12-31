@@ -74,9 +74,13 @@ android {
         jvmTarget = "21"
     }
 
-    buildFeatures {
-        viewBinding = true
-        buildConfig = true
+   buildFeatures {
+       viewBinding = true
+       buildConfig = true
+   }
+
+    testOptions {
+        animationsDisabled = true
     }
 
     packaging {

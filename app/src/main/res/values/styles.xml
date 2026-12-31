@@ -237,7 +237,8 @@
     <style name="Widget.Xmsb.PagerButton">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">36dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">48dp</item>
         <item name="android:gravity">center</item>
         <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
         <item name="android:paddingStart">10dp</item>
@@ -253,7 +254,8 @@
     <!-- IT之家空/错态「重试」按钮（对应 empty_tip_layout / load_fail_* 的 Colored Button：高 42dp、13sp） -->
     <style name="Widget.Xmsb.StateRetry">
         <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">42dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:minWidth">88dp</item>
         <item name="android:background">@drawable/bg_btn_red</item>
         <item name="android:gravity">center</item>
         <item name="android:paddingStart">18dp</item>

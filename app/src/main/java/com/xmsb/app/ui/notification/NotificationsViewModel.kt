@@ -9,6 +9,9 @@ import com.xmsb.app.AppContainer
 import com.xmsb.app.data.local.Prefs
 import com.xmsb.app.data.model.NotificationItem
 import com.xmsb.app.data.repo.MeRepository
+import com.xmsb.app.ui.common.UiCopy
+import com.xmsb.app.ui.common.UiPhase
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +28,10 @@ import kotlinx.coroutines.launch
 class NotificationsViewModel(
     private val repo: MeRepository,
     private val prefs: Prefs,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
 ) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiEvent(val id: Long, val text: String)
 
@@ -33,10 +39,14 @@ class NotificationsViewModel(
         val loading: Boolean = true,
         val refreshing: Boolean = false,
         val error: String? = null,
+        val errorPhase: UiPhase? = null,
         val items: List<NotificationItem> = emptyList(),
         val total: Int = 0,
         val unread: Int = 0,
         val readAllBusy: Boolean = false,
+        /** 逐条乐观已读的在途 ID 与失败文案（失败回滚后可单独重试）。 */
+        val pendingReadIds: Set<Long> = emptySet(),
+        val readFailures: Map<Long, String> = emptyMap(),
         val event: UiEvent? = null,
     )
 
@@ -46,6 +56,8 @@ class NotificationsViewModel(
     private var seq = 0
     private var job: Job? = null
     private var eventSeq = 0L
+    /** 最近一次服务端确认已读的 ID（刷新或写成功）；失败回调据此判断是否需要回滚。 */
+    private val serverReadIds = mutableSetOf<Long>()
 
     init {
         load()
@@ -71,15 +83,24 @@ class NotificationsViewModel(
                 loading = showLoading,
                 refreshing = pull,
                 error = if (showLoading || pull) null else it.error,
+                errorPhase = if (showLoading || pull) null else it.errorPhase,
             )
         }
-        job = viewModelScope.launch {
+        job = scope().launch {
             val result = repo.notifications(limit = LIMIT, unreadOnly = false)
             if (current != seq) return@launch
             result.fold(
                 onSuccess = { page ->
+                    serverReadIds.clear()
+                    serverReadIds.addAll(page.items.filter { it.read }.map { it.id })
+                    val pending = _state.value.pendingReadIds
+                    val pendingUnread = page.items.filter { it.id in pending && !it.read }
+                    val displayedItems = if (pendingUnread.isEmpty()) page.items else page.items.map {
+                        if (it.id in pending && !it.read) it.copy(read = true) else it
+                    }
+                    val displayedUnread = (page.unread - pendingUnread.size).coerceAtLeast(0)
                     // 前台已看到最新未读数与最新通知 id：同步后台轮询基线，避免对已知消息重复发本地通知
-                    prefs.notifyLastUnread = page.unread
+                    prefs.notifyLastUnread = displayedUnread
                     val newestId = page.items.maxOfOrNull { it.id } ?: 0L
                     // -1 表示已建基线且当时无通知：空列表不能把基线写回 0（0 会被 Worker 当成未建基线）
                     if (newestId > 0L && newestId > prefs.notifyLastId) {
@@ -92,9 +113,13 @@ class NotificationsViewModel(
                             loading = false,
                             refreshing = false,
                             error = null,
-                            items = page.items,
+                            errorPhase = null,
+                            items = displayedItems,
                             total = page.total,
-                            unread = page.unread,
+                            unread = displayedUnread,
+                            readFailures = it.readFailures.filterKeys { id ->
+                                displayedItems.any { item -> item.id == id && !item.read }
+                            },
                         )
                     }
                 },
@@ -103,7 +128,8 @@ class NotificationsViewModel(
                         it.copy(
                             loading = false,
                             refreshing = false,
-                            error = e.message ?: "加载消息失败",
+                            error = UiCopy.errorText(e, "加载消息失败"),
+                            errorPhase = UiCopy.phaseOf(e),
                         )
                     }
                 },
@@ -111,27 +137,101 @@ class NotificationsViewModel(
         }
     }
 
-    /** 点击通知：未读则乐观标已读（本地先改，再请求后端；失败不回滚，与网页一致）。 */
+    /** 点击通知：未读则乐观标已读（本地先改，再按 repository 的实际 Result 对账/回滚）。 */
     fun markRead(item: NotificationItem) {
-        if (item.read) return
-        val nextUnread = (_state.value.unread - 1).coerceAtLeast(0)
+        val cur = _state.value
+        val current = cur.items.firstOrNull { it.id == item.id } ?: item
+        if (current.id <= 0L || current.read || current.id in cur.pendingReadIds) return
+        val nextUnread = (cur.unread - 1).coerceAtLeast(0)
         prefs.notifyLastUnread = nextUnread
         _state.update { st ->
             st.copy(
                 unread = nextUnread,
-                items = st.items.map { if (it.id == item.id) it.copy(read = true) else it },
+                items = st.items.map { if (it.id == current.id) it.copy(read = true) else it },
+                pendingReadIds = st.pendingReadIds + current.id,
+                readFailures = st.readFailures - current.id,
             )
         }
-        viewModelScope.launch { repo.markRead(item.id) }
+        val target = current
+        scope().launch {
+            repo.markRead(target.id).fold(
+                onSuccess = { server ->
+                    if (server.read) serverReadIds.add(target.id) else serverReadIds.remove(target.id)
+                    _state.update { st ->
+                        val pending = st.pendingReadIds - target.id
+                        val failures = st.readFailures - target.id
+                        if (server.read) {
+                            val items = st.items.map {
+                                if (it.id == target.id) {
+                                    it.copy(read = true, readAt = server.readAt ?: it.readAt)
+                                } else {
+                                    it
+                                }
+                            }
+                            st.copy(items = items, pendingReadIds = pending, readFailures = failures)
+                        } else {
+                            // 服务端对账仍为未读：回滚乐观状态并恢复未读数
+                            val wasOptimisticRead = st.items.any { it.id == target.id && it.read }
+                            val items = st.items.map {
+                                if (it.id == target.id) it.copy(read = false, readAt = null) else it
+                            }
+                            val unread = if (wasOptimisticRead) st.unread + 1 else st.unread
+                            prefs.notifyLastUnread = unread
+                            st.copy(
+                                items = items,
+                                unread = unread.coerceAtLeast(0),
+                                pendingReadIds = pending,
+                                // 成功响应但服务端未确认已读：同样给出逐条失败/重试提示
+                                readFailures = failures + (
+                                    target.id to "服务端未确认已读，点击重试"
+                                    ),
+                            )
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    _state.update { st ->
+                        val pending = st.pendingReadIds - target.id
+                        if (target.id in serverReadIds) {
+                            // 刷新/其它请求已确认服务端已读：不必回滚，只清理在途态
+                            st.copy(pendingReadIds = pending, readFailures = st.readFailures - target.id)
+                        } else {
+                            val wasOptimisticRead = st.items.any { it.id == target.id && it.read }
+                            val items = st.items.map {
+                                if (it.id == target.id) it.copy(read = false, readAt = null) else it
+                            }
+                            val unread = (if (wasOptimisticRead) st.unread + 1 else st.unread).coerceAtLeast(0)
+                            prefs.notifyLastUnread = unread
+                            st.copy(
+                                items = items,
+                                unread = unread,
+                                pendingReadIds = pending,
+                                readFailures = st.readFailures + (target.id to UiCopy.errorText(e, "标记已读失败")),
+                            )
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    /** 单条失败重试：只重发失败的已读请求，不重复点开文章/不重复扣未读。 */
+    fun retryMarkRead(notificationId: Long) {
+        val cur = _state.value
+        if (notificationId in cur.pendingReadIds) return
+        val item = cur.items.firstOrNull { it.id == notificationId } ?: return
+        if (item.read && notificationId !in cur.readFailures) return
+        markRead(item.copy(read = false))
     }
 
     fun markAllRead() {
         val st = _state.value
         if (st.readAllBusy || st.unread <= 0) return
         _state.update { it.copy(readAllBusy = true) }
-        viewModelScope.launch {
+        scope().launch {
             repo.markAllRead().fold(
                 onSuccess = {
+                    serverReadIds.addAll(_state.value.items.map { it.id })
                     prefs.notifyLastUnread = 0
                     _state.update { cur ->
                         cur.copy(
@@ -143,7 +243,7 @@ class NotificationsViewModel(
                 },
                 onFailure = { e ->
                     _state.update { it.copy(readAllBusy = false) }
-                    emitEvent("操作失败：${e.message ?: "请稍后重试"}")
+                    emitEvent("操作失败：${UiCopy.errorText(e, "请稍后重试")}")
                 },
             )
         }

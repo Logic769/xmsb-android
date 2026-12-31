@@ -49,11 +49,11 @@ import com.xmsb.app.data.model.ArticleDetail
 import com.xmsb.app.databinding.ActivityArticleBinding
 import com.xmsb.app.ui.main.MainActivity
 import com.xmsb.app.util.displayPublishedAt
+import com.xmsb.app.util.AppMotion
 import com.xmsb.app.util.formatDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 
 /**
@@ -79,11 +79,11 @@ class ArticleActivity : AppCompatActivity() {
     /** 渲染进程崩溃后 WebView 不可复用：重试改为重建 Activity */
     private var rendererGone = false
     private var imageDialog: Dialog? = null
-    private var mainPushedFor: String? = null
-    private var pendingPayload: ArticlePayload? = null
-    private var lastChecklistJson: String? = null
-    private var lastTagsJson: String? = null
-    private var lastRelatedJson: String? = null
+    /** 已推送到 WebView 的主载荷缓存代次（ArticleRenderCache.mainBuildCount）；detail 变化自动失效。 */
+    private var mainPushedGeneration: Int = -1
+    private val renderCache by lazy { ArticleRenderCache(container.json) }
+    private var savedScrollCssY: Int = 0
+    private var pendingScrollRestore: Boolean = false
     private var lastFavoriteErrorShown: String? = null
     private var lastFavorited: Boolean? = null
     private var lastFavArticleId: String? = null
@@ -111,6 +111,8 @@ class ArticleActivity : AppCompatActivity() {
         }
         binding = ActivityArticleBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        savedScrollCssY = savedInstanceState?.getInt(KEY_SCROLL_Y, 0) ?: 0
+        pendingScrollRestore = savedScrollCssY > 0
 
         binding.ivBack.setOnClickListener { finish() }
         binding.ivFavorite.setOnClickListener { viewModel.toggleFavorite() }
@@ -169,10 +171,10 @@ class ArticleActivity : AppCompatActivity() {
         }
         webFailed = false
         pageReady = false
-        mainPushedFor = null
-        lastChecklistJson = null
-        lastTagsJson = null
-        lastRelatedJson = null
+        mainPushedGeneration = -1
+        renderCache.reset()
+        pendingScrollRestore = false
+        savedScrollCssY = 0
         // 重试会先从 loading 态（favorited=false）重新发射：清空上次收藏态，避免已收藏文章重载时误播爆裂
         lastFavorited = null
         lastFavArticleId = null
@@ -202,16 +204,14 @@ class ArticleActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 // 页面重载（含系统字体/夜间模式重建 WebView）后需要重新下发主载荷
                 pageReady = false
-                mainPushedFor = null
-                lastChecklistJson = null
-                lastTagsJson = null
-                lastRelatedJson = null
+                mainPushedGeneration = -1
+                renderCache.onPageStarted()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageReady = true
                 applyTheme()
-                pushToWebIfReady()
+                render(viewModel.state.value)
             }
 
             @Suppress("DEPRECATION")
@@ -334,9 +334,15 @@ class ArticleActivity : AppCompatActivity() {
             Toast.makeText(this, favoriteError, Toast.LENGTH_SHORT).show()
         }
 
-        if (hasArticle) {
-            pendingPayload = viewModel.payload(state)
-            pushToWebIfReady()
+        if (hasArticle && !webFailed) {
+            val detail = state.article
+            if (detail != null) {
+                // 仅 detail 引用变化才重建/重编码正文；收藏切换只更新原生图标，不重渲染正文、不跳回顶部
+                val payload = renderCache.mainPayload(detail) {
+                    viewModel.payload(state) ?: error("article payload missing")
+                }
+                pushToWebIfReady(state, payload)
+            }
         }
     }
 
@@ -346,6 +352,7 @@ class ArticleActivity : AppCompatActivity() {
      * - 星标本体按 click_comment_like 关键帧弹跳：1→4 帧缩没，9 帧出现 0→1.10→0.80→1.03→1.00（共 1s）
      */
     private fun playFavoriteBurst() {
+        if (!AppMotion.animationsEnabled(this)) return
         val icon = binding.ivFavorite
         binding.likeBurst.playAnimation()
         favBurstAnim?.cancel()
@@ -401,34 +408,27 @@ class ArticleActivity : AppCompatActivity() {
         }
     }
 
-    private fun pushToWebIfReady() {
+    private fun pushToWebIfReady(state: ArticleViewModel.UiState, payload: ArticlePayload) {
         if (!pageReady) return
-        val payload = pendingPayload ?: return
-        val json = container.json
-        val articleId = viewModel.articleId
-        if (mainPushedFor != articleId) {
-            val text = json.encodeToString(ArticlePayload.serializer(), payload).jsSafe()
+        if (mainPushedGeneration != renderCache.mainBuildCount) {
+            val text = renderCache.mainJson(payload).jsSafe()
             eval("window.XmsbArticle && window.XmsbArticle.render($text);")
-            mainPushedFor = articleId
+            mainPushedGeneration = renderCache.mainBuildCount
             viewModel.consumeJustGenerated()
-            lastChecklistJson = json.encodeToString(ChecklistPayload.serializer(), payload.checklist)
-            lastTagsJson = json.encodeToString(ListSerializer(TagPayload.serializer()), payload.tags)
-            lastRelatedJson = json.encodeToString(ListSerializer(RelatedPayload.serializer()), payload.related)
-            return
+            if (pendingScrollRestore) {
+                pendingScrollRestore = false
+                // 保存的是 CSS 像素；render() 后双 rAF 等布局稳定再滚动
+                eval(ArticleScrollPosition.restoreScrollJs(savedScrollCssY))
+            }
         }
-        val checklistJson = json.encodeToString(ChecklistPayload.serializer(), payload.checklist)
-        if (checklistJson != lastChecklistJson) {
-            lastChecklistJson = checklistJson
+        renderCache.checklistUpdate(viewModel.checklistPayload(state))?.let { checklistJson ->
             eval("window.XmsbArticle && window.XmsbArticle.setChecklist(${checklistJson.jsSafe()});")
         }
-        val tagsJson = json.encodeToString(ListSerializer(TagPayload.serializer()), payload.tags)
-        if (tagsJson != lastTagsJson) {
-            lastTagsJson = tagsJson
+        val detail = state.article ?: return
+        renderCache.tagsUpdate(buildTagPayloads(detail.tags, state.tagDefs))?.let { tagsJson ->
             eval("window.XmsbArticle && window.XmsbArticle.setTags(${tagsJson.jsSafe()});")
         }
-        val relatedJson = json.encodeToString(ListSerializer(RelatedPayload.serializer()), payload.related)
-        if (relatedJson != lastRelatedJson) {
-            lastRelatedJson = relatedJson
+        renderCache.relatedUpdate(buildRelatedPayloads(state.related))?.let { relatedJson ->
             eval("window.XmsbArticle && window.XmsbArticle.setRelated(${relatedJson.jsSafe()});")
         }
     }
@@ -673,8 +673,22 @@ class ArticleActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::binding.isInitialized && pageReady) {
+            outState.putInt(
+                KEY_SCROLL_Y,
+                ArticleScrollPosition.cssYFromPhysical(
+                    binding.webView.scrollY,
+                    resources.displayMetrics.density,
+                ),
+            )
+        }
+    }
+
     companion object {
         const val EXTRA_ARTICLE_ID = "article_id"
+        private const val KEY_SCROLL_Y = "article_scroll_y"
         private const val ASSET_URL = "file:///android_asset/templates/article.html"
 
         fun intent(context: Context, articleId: String): Intent =

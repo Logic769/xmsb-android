@@ -60,6 +60,8 @@ internal class UserCreateSheet(
         }
         dialog.setOnDismissListener {
             binding.tvFormError.text = ""
+            // 关闭/成功后清理密码框，避免敏感输入残留在已销毁的表单视图/内存里
+            clearSensitive()
             onDismissed(this)
         }
 
@@ -105,8 +107,15 @@ internal class UserCreateSheet(
     /** 错误显示在表单内（不关闭表单）：同步校验错误与请求失败都走这里。 */
     fun showError(message: String) {
         setSaving(false)
+        // 提交失败后不保留密码明文，用户重试需重新输入
+        clearSensitive()
         binding.tvFormError.text = message
         binding.tvFormError.visibility = View.VISIBLE
+    }
+
+    /** 清理敏感输入（初始密码）。 */
+    fun clearSensitive() {
+        if (binding.etPassword.text?.isNotEmpty() == true) binding.etPassword.setText("")
     }
 
     private fun readForm(): AdminUserForm = AdminUserForm(

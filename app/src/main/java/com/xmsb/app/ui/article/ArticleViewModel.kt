@@ -12,6 +12,8 @@ import com.xmsb.app.data.model.ArticleSummary
 import com.xmsb.app.data.model.TagDef
 import com.xmsb.app.data.repo.ArticleQuery
 import com.xmsb.app.data.repo.ArticleRepository
+import com.xmsb.app.ui.common.UiCopy
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +32,10 @@ class ArticleViewModel(
     private val repo: ArticleRepository,
     val articleId: String,
     private val isAdmin: Boolean,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
 ) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiState(
         val loading: Boolean = true,
@@ -68,7 +73,7 @@ class ArticleViewModel(
         generateSeq++
         val seq = loadSeq
         _state.value = UiState(loading = true)
-        loadJob = viewModelScope.launch {
+        loadJob = scope().launch {
             val result = repo.articleDetail(articleId)
             if (seq != loadSeq) return@launch
             result.fold(
@@ -90,8 +95,8 @@ class ArticleViewModel(
                             checklistError = null,
                         )
                     }
-                    // 浏览历史：静默上报（失败不影响阅读）
-                    launch { repo.recordHistory(detail.articleId) }
+                    // 浏览历史单写 owner：后端 GET /v1/articles/{id} 已记录；客户端不再 POST recordHistory
+                    // （消除详情 GET 自动记录 + 客户端 POST 双写）
                     // 次要信息：标签词表（失败退回显示标签 id）
                     launch {
                         repo.tags().onSuccess { defs ->
@@ -137,7 +142,7 @@ class ArticleViewModel(
                 },
                 onFailure = { e ->
                     _state.update {
-                        it.copy(loading = false, error = e.message ?: "加载公告详情失败")
+                        it.copy(loading = false, error = UiCopy.errorText(e, "加载公告详情失败"))
                     }
                 },
             )
@@ -151,16 +156,18 @@ class ArticleViewModel(
         val next = !s.favorited
         val targetId = detail.articleId
         _state.update { it.copy(favoriteBusy = true, favoriteError = null) }
-        viewModelScope.launch {
+        scope().launch {
             val result = if (next) repo.addFavorite(targetId) else repo.removeFavorite(targetId)
             if (_state.value.article?.articleId != targetId) return@launch
             result.fold(
-                onSuccess = {
-                    _state.update { it.copy(favorited = next, favoriteBusy = false, favoriteError = null) }
+                onSuccess = { response ->
+                    // 以服务端 favorite 结果为准；旧接口缺失时回退请求意图
+                    val confirmed = response.favorite
+                    _state.update { it.copy(favorited = confirmed, favoriteBusy = false, favoriteError = null) }
                 },
                 onFailure = { e ->
                     _state.update {
-                        it.copy(favoriteBusy = false, favoriteError = e.message ?: "收藏操作失败")
+                        it.copy(favoriteBusy = false, favoriteError = UiCopy.errorText(e, "收藏操作失败"))
                     }
                 },
             )
@@ -175,7 +182,7 @@ class ArticleViewModel(
         val targetId = detail.articleId
         val gSeq = ++generateSeq
         _state.update { it.copy(checklistLoading = true, checklistError = null) }
-        viewModelScope.launch {
+        scope().launch {
             val result = repo.generateChecklist(targetId, force)
             if (gSeq != generateSeq || _state.value.article?.articleId != targetId) return@launch
             result.fold(
@@ -196,7 +203,7 @@ class ArticleViewModel(
                     _state.update {
                         it.copy(
                             checklistLoading = false,
-                            checklistError = e.message ?: "申报清单生成失败",
+                            checklistError = UiCopy.errorText(e, "申报清单生成失败"),
                             checklistJustGenerated = false,
                         )
                     }

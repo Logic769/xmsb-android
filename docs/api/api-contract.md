@@ -32,6 +32,8 @@
 | 50001 / 50201 / 50301 | 内部错误 / 上游不可用 / 库忙 | 稍后重试（503 带 Retry-After） |
 
 > 解析规则：`code == 0 && data != null` 成功；HTTP 4xx/5xx 的错误响应体同样是信封，优先取信封里的 `code/msg`。
+>
+> **WP9 契约 v2 additive（2026-12-31.2）**：错误响应在保留上述顶层 `{code,msg,data,details?}` 的同时增加 `error:{code,status,message,details?,retryable,retry_after_seconds?,retry_after_at?}`；客户端消息优先级 `顶层 msg > error.message > detail > HTTP 状态兜底`，等待秒数优先响应头 `Retry-After`（其次 body），`error.retryable=false` 时即使 503/5xx 也不得自动重试（含 GET）。客户端按 `recovery_class` 映射用户动作：`reauth(401)/permission(403)/not_found(404)/conflict(409)/validation(400,422)/retry_wait(429,503,504 且 retryable=true 且有等待时间)/retry_later(其余 5xx/网络/超时或 retryable=false)/none(2xx)`。页面只展示 user-safe 文案，不透出 traceback/SQL/provider/内部 URL。旧形状（仅顶层、仅 error 对象、仅 FastAPI detail）继续兼容。
 
 ## 2. 鉴权与用户
 
@@ -55,7 +57,8 @@
 | --- | --- | --- | --- |
 | 收藏 | GET `v1/me/favorites` | `limit(≤200,50), offset` | 列表 `{article_id, favorited_at, title, source, url, published_at, published_at_utc, category, category_confidence, content_length}` + `meta{total,…}` |
 | 收藏 | POST `v1/me/favorites` | `{article_id}` | `{article_id, favorite:true}` |
-| 收藏 | DELETE `v1/me/favorites/{article_id}` | — | `{article_id, favorite:false}` |
+| 收藏 | DELETE `v1/me/favorites/{article_id}` | — | `{article_id, favorite:false, removed}`；仅 `removed===true` 才扣减 |
+| 收藏 | POST `v1/me/favorites/batch-delete` | `{article_ids:[...]}`（1..100，按首次出现去重），头 `Idempotency-Key` | `{requested_count,unique_count,removed_count,not_removed_count,failed_count,favorite_total,idempotent_replay,results[{article_id,status,removed,removed_count,code,retryable}]}`；单事务整批回滚；404/405 灰度回退逐条 DELETE |
 | 历史 | GET `v1/me/history` | `limit, offset` | 同收藏项 + `viewed_at` |
 | 历史 | POST `v1/me/history` / DELETE `v1/me/history` | `{article_id}` / — | 详情 GET 已自动记历史；DELETE 清空 |
 | 偏好 | GET / PUT `v1/me/preferences` | PUT `{industries[]≤20, push_enabled, digest_time "HH:MM"}` | `{user_id, industries, push_enabled, digest_time, updated_at}` |
@@ -119,3 +122,13 @@
 - 列表接口无正文；详情才有 `body`/`body_html`
 - 登录失败与锁定都返回同一个 401；连续 5 次失败后 15 分钟锁定（前端倒计时）
 - `X-API-Key` 不具备用户身份（`/v1/me/*`、`/v1/auth/me` 只认会话）
+
+## 6. WP9 契约 v2 增量（2026-12-31.2）
+
+- **共享 fixture**：权威目录 `E:\news\docs\implementation-reports\wp9-contract-v2`；Android 测试镜像 `app/src/test/resources/contract-v2`（逐字节一致，JVM 测试先校验 `manifest.sha256`，再以 `expectations.json` 为单一事实来源）。授权 manifest SHA-256：`5ec14584d5baacee8d6f4d58922197c2eeee1eb74628003fd927e03a3963477c`。
+- **错误恢复**：Android 侧 `parseApiError` 解析顶层/嵌套 `error`/`retry_after_seconds`/`retry_after_at`/响应头，`classifyRecovery`/`recoveryClassOf` 输出冻结分类；`UiCopy.userSafeMessage` 过滤内部细节。
+- **分页 meta**：列表返回 `total,count,limit,offset,has_more,total_scope(exact|lower_bound),as_of?`（`/v1/articles`、`/v1/me/favorites`、`/v1/me/history` 及分类浏览模式统一消费）。仅显式 `exact` 可显示“共 N 条”；`lower_bound`、未知口径、旧 `candidate` 别名以及旧服务缺失 `total_scope` 均按保守口径显示“至少 N 条 / 至少 N 条（总数未确认）”，不宣称精确总数；`lower_bound`/缺失 + `has_more=true` 至少允许多翻一页且已显示页不因下界 total 收缩。搜索 `data` 增加 `semantic_status,fallback_reason,fallback_message,embedding_coverage,semantic_candidates_truncated,semantic.*,retrieval`；回退是可用结果、索引更新中/补集项须明示。
+- **收藏批量删除**：优先 `POST /v1/me/favorites/batch-delete`（每块 ≤100、每块独立 `Idempotency-Key`，同块 503 重试复用同 key；409 `idempotency_key_conflict` 不自动重试且不扣减；200 仅 `results[].removed===true` 本地移除并计为已删，用 `data.favorite_total` 覆盖总数；`already_absent` 不计本次删除、`invalid` 逐项提示、`failed` 仅 retryable 可重试；results 缺失不猜测成功）。端点未部署（404/405）回退逐条 DELETE，仍只按 `removed===true` 扣减并刷新对账。
+- **作业**：`JobInfo` 增加 additive `recovery`（state/paused/reason_code/next_action/resume_available/auto_resume*）与 `idempotent_replay`，`analysis_run_id` 兼容数字/字符串。客户端 `deriveJobViewState` 按冻结优先级派生 `cancelled/failed/partial/degraded/succeeded/paused/queued/running/unknown`；paused 不写入旧 `status`，冷却已过需手动恢复时不得显示虚假自动倒计时；停止轮询绝不生成 `cancelled`。**手动恢复**：仅当 view_state=paused 且 `recovery.next_action=manual_resume` 或 `resume_available=true` 时显示“恢复作业”按钮，调用 `POST /v1/jobs/{id}/resume`，在途防重复；403 提示联系管理员、409 提示不可恢复并刷新对账、401/404/其他错误 user-safe 提示且不伪造状态；成功后以返回 JobInfo 继续轮询。Jobs 页错误/原因经 user-safe 过滤（不透出 raw `error_category`/provider/SQL/堆栈）。`changeFingerprint` 包含 recovery 关键字段。
+- **历史单写**：`GET /v1/articles/{article_id}` 为已登录用户历史唯一正常写者；`POST /v1/me/history` 仅兼容/显式回补；Android `ArticleViewModel` 不再额外 POST。
+- **写请求幂等**：`Idempotency-Key` 按 `(actor, method, route template, key)` 作用，同 key 同 body 重放原响应/同 job_id，不同 body 409 `idempotency_key_conflict`；写请求默认不自动重试，超时/503 不确定时复用同 key，新动作换新 key。

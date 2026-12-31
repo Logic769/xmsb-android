@@ -36,6 +36,8 @@ data class ArticleDetail(
     @SerialName("published_at_utc") val publishedAtUtc: String? = null,
     @SerialName("content_length") val contentLength: Int = 0,
     val body: String? = null,
+    /** 兼容部分响应/契约 fixture 使用 content 表示正文纯文本。 */
+    val content: String? = null,
     @SerialName("body_html") val bodyHtml: String? = null,
     @SerialName("is_favorite") val isFavorite: Boolean = false,
     val category: String? = null,
@@ -90,4 +92,8 @@ data class FavoriteRequest(@SerialName("article_id") val articleId: String)
 data class FavoriteResponse(
     @SerialName("article_id") val articleId: String = "",
     val favorite: Boolean = false,
+    /** DELETE /v1/me/favorites/{id} 的实际变更标记：false 表示服务端原本就没有这条收藏。 */
+    val removed: Boolean? = null,
+    /** POST /v1/me/favorites 是否新建（已存在时为 false）。 */
+    val created: Boolean? = null,
 )

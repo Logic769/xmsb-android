@@ -72,5 +72,21 @@
             android:layout_marginTop="6dp"
             android:textColor="@color/additional_text"
             android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tvReadRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:minWidth="48dp"
+            android:gravity="center_vertical"
+            android:paddingEnd="8dp"
+            android:textColor="@color/error_text"
+            android:textSize="11sp"
+            android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>

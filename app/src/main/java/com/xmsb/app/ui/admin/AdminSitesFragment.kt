@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.xmsb.app.App
 import com.xmsb.app.data.model.AdminSite
 import com.xmsb.app.databinding.FragmentAdminSitesBinding
+import com.xmsb.app.ui.common.UiAnnouncer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -43,6 +44,7 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
     private var editSheet: SiteEditSheet? = null
     private var confirmDialog: AlertDialog? = null
     private var errorDialog: AlertDialog? = null
+    private val stateAnnouncer = UiAnnouncer()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -89,6 +91,17 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
         val b = _binding ?: return
         b.tvSitesCount.text = "共 ${state.total} 个站点"
         adapter?.submit(state.sites, state.inFlight)
+        if (state.accessBlocked.blocked) {
+            val access = state.accessBlocked
+            b.btnAddSite.isEnabled = false
+            b.btnAddSite.alpha = 0.4f
+            showState(b, access.title(), access.message(), showRetry = false, showAdd = false)
+            val msg = "${access.title()}，${access.message()}"
+            if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
+            return
+        }
+        b.btnAddSite.isEnabled = true
+        b.btnAddSite.alpha = 1f
         when {
             state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
             state.error != null -> showState(b, "加载站点失败", state.error, showRetry = true, showAdd = true)
@@ -140,6 +153,11 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
                 }
             }
             is AdminSitesEvent.ActionError -> showErrorDialog(event.message)
+            is AdminSitesEvent.AccessBlocked -> {
+                editSheet?.dismiss()
+                confirmDialog?.dismiss()
+                showErrorDialog("${event.access.title()}\n${event.access.message()}")
+            }
         }
     }
 

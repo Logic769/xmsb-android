@@ -9,6 +9,7 @@ import com.xmsb.app.AppContainer
 import com.xmsb.app.data.model.AdminSite
 import com.xmsb.app.data.repo.AdminRepository
 import com.xmsb.app.data.repo.AdminWriteResult
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
@@ -30,6 +31,8 @@ sealed class AdminSitesEvent {
     data class FormError(val message: String) : AdminSitesEvent()
     /** 启停/删除失败：错误弹窗。 */
     data class ActionError(val message: String) : AdminSitesEvent()
+    /** 401/403：保持权限/会话失效状态，关闭表单并提示，不把按钮恢复成可重试假象。 */
+    data class AccessBlocked(val access: AdminAccess) : AdminSitesEvent()
 }
 
 /**
@@ -38,7 +41,12 @@ sealed class AdminSitesEvent {
  * - 写入：与查询 job 分离（mutationJobs + inFlight key 集合），刷新不会取消写入，同 key 防重复点击；
  * - 成功/失败为一次性事件（Channel.UNLIMITED 缓冲，无丢失），写失败不写 state.error、不替换整个列表。
  */
-class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
+class AdminSitesViewModel(
+    private val repo: AdminRepository,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
+) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiState(
         val loading: Boolean = true,
@@ -46,6 +54,7 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
         val sites: List<AdminSite> = emptyList(),
         val total: Int = 0,
         val inFlight: Set<String> = emptySet(),
+        val accessBlocked: AdminAccess = AdminAccess.NONE,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -62,10 +71,11 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
 
     /** 查询刷新（只取消上一次查询 job，不触碰写入任务）。 */
     fun refresh() {
+        if (_state.value.accessBlocked.blocked) return
         val currentSeq = ++seq
         job?.cancel()
         _state.update { it.copy(loading = true, error = null) }
-        job = viewModelScope.launch {
+        job = scope().launch {
             val result = repo.sites()
             if (currentSeq != seq) return@launch
             result.fold(
@@ -82,7 +92,11 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
                 onFailure = { e ->
                     when (val failure = e.toAdminFailure("加载站点失败")) {
                         is AdminFailure.Message -> _state.update { it.copy(loading = false, error = failure.text) }
-                        else -> _state.update { it.copy(loading = true, error = null) }
+                        else -> {
+                            val access = failure.toAdminAccess()
+                            _state.update { it.copy(loading = false, error = null, accessBlocked = access) }
+                            _events.trySend(AdminSitesEvent.AccessBlocked(access))
+                        }
                     }
                 },
             )
@@ -94,6 +108,8 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
      * @return 校验失败文案（同步返回，由表单显示且不关闭）；null 表示校验通过、写入已发起（成功/失败走 events）。
      */
     internal fun submitSite(form: AdminSiteForm, editing: AdminSite?): String? {
+        val blocked = _state.value.accessBlocked
+        if (blocked.blocked) return blocked.message()
         val check = AdminWriteRules.checkSite(form, editing)
         if (check is SiteFormCheck.Invalid) return check.message
         val value = (check as SiteFormCheck.Valid).value
@@ -144,6 +160,7 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
 
     /** 启停：直接 PATCH {enabled: !enabled}（只带 enabled，不带其他字段）。 */
     fun toggleSite(site: AdminSite) {
+        if (_state.value.accessBlocked.blocked) return
         val key = toggleKey(site.name)
         if (key in inFlight) return
         val target = !site.enabled
@@ -166,6 +183,7 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
 
     /** 删除站点（确认弹窗在 Fragment；这里只负责请求、刷新与事件）。 */
     fun deleteSite(site: AdminSite) {
+        if (_state.value.accessBlocked.blocked) return
         val key = deleteKey(site.name)
         if (key in inFlight) return
         launchMutation(key) {
@@ -191,7 +209,11 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
             is AdminWriteResult.Success -> onSuccess(result.value)
             is AdminWriteResult.Failure -> when (val failure = result.failure) {
                 is AdminFailure.Message -> onFailure(failure.text)
-                AdminFailure.Forbidden, AdminFailure.Unauthorized -> Unit
+                AdminFailure.Forbidden, AdminFailure.Unauthorized -> {
+                    val access = failure.toAdminAccess()
+                    _state.update { it.copy(accessBlocked = access) }
+                    _events.trySend(AdminSitesEvent.AccessBlocked(access))
+                }
             }
         }
     }
@@ -201,7 +223,7 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
         if (key in inFlight) return
         inFlight.add(key)
         syncInFlight()
-        val mutation = viewModelScope.launch(start = CoroutineStart.LAZY) {
+        val mutation = scope().launch(start = CoroutineStart.LAZY) {
             try {
                 block()
             } finally {
@@ -210,6 +232,7 @@ class AdminSitesViewModel(private val repo: AdminRepository) : ViewModel() {
                 syncInFlight()
             }
         }
+        // 先登记 map 再 start：即使注入的立即调度器同步执行完 finally 清表，也不会被写回已完成 Job
         mutationJobs[key] = mutation
         mutation.start()
     }

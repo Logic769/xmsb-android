@@ -19,10 +19,27 @@ class FavoriteAdapter(
     private val onRemove: (String) -> Unit,
 ) : ListAdapter<FavoriteAdapter.Row, FavoriteAdapter.VH>(DIFF) {
 
-    data class Row(val item: FavoriteItem, val checked: Boolean)
+    data class Row(
+        val item: FavoriteItem,
+        val checked: Boolean,
+        val removing: Boolean = false,
+        val removeFailed: Boolean = false,
+    )
 
-    fun submit(list: List<FavoriteItem>, selectedIds: Set<String>) {
-        submitList(list.map { Row(it, it.articleId in selectedIds) })
+    fun submit(
+        list: List<FavoriteItem>,
+        selectedIds: Set<String>,
+        removingIds: Set<String> = emptySet(),
+        failedIds: Set<String> = emptySet(),
+    ) {
+        submitList(list.map {
+            Row(
+                item = it,
+                checked = it.articleId in selectedIds,
+                removing = it.articleId in removingIds,
+                removeFailed = it.articleId in failedIds,
+            )
+        })
     }
 
     class VH(val b: ItemFavoriteBinding) : RecyclerView.ViewHolder(b.root)
@@ -46,7 +63,19 @@ class FavoriteAdapter(
         b.tvTitle.text = item.title.ifBlank { "（无标题）" }
         // 复选框与取消按钮向 TalkBack 播报对应标题，选中状态仍由 CheckBox 自身播报
         b.cbSelect.contentDescription = "选择收藏：${b.tvTitle.text}"
-        b.tvUnfavorite.contentDescription = "取消收藏：${b.tvTitle.text}"
+        val removeText = when {
+            row.removing -> "取消中…"
+            row.removeFailed -> "重试取消"
+            else -> "取消收藏"
+        }
+        b.tvUnfavorite.text = removeText
+        b.tvUnfavorite.isEnabled = !row.removing
+        b.tvUnfavorite.alpha = if (row.removing) 0.5f else 1f
+        b.tvUnfavorite.contentDescription = when {
+            row.removing -> "正在取消收藏：${b.tvTitle.text}"
+            row.removeFailed -> "上次取消失败，重试取消收藏：${b.tvTitle.text}"
+            else -> "取消收藏：${b.tvTitle.text}"
+        }
         b.tvMeta.text = listOf(
             SourceNames.name(item.source.orEmpty()),
             "收藏于 " + formatRelativeTime(item.favoritedAt),
@@ -56,7 +85,7 @@ class FavoriteAdapter(
         b.cbSelect.isChecked = row.checked
         b.cbSelect.setOnCheckedChangeListener { _, _ -> onToggle(item.articleId) }
         b.root.setOnClickListener { onOpen(item) }
-        b.tvUnfavorite.setOnClickListener { onRemove(item.articleId) }
+        b.tvUnfavorite.setOnClickListener { if (!row.removing) onRemove(item.articleId) }
     }
 
     companion object {

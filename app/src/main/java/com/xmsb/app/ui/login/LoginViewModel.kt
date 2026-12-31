@@ -3,6 +3,7 @@ package com.xmsb.app.ui.login
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.xmsb.app.AppContainer
@@ -13,7 +14,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class LoginViewModel(private val repo: AuthRepository) : ViewModel() {
+class LoginViewModel(
+    private val repo: AuthRepository,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
+) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiState(
         val checkingSession: Boolean = false,
@@ -43,7 +49,7 @@ class LoginViewModel(private val repo: AuthRepository) : ViewModel() {
             }
             return
         }
-        viewModelScope.launch {
+        scope().launch {
             _state.update { it.copy(checkingSession = true) }
             repo.resumeSession().fold(
                 onSuccess = { user ->
@@ -75,7 +81,7 @@ class LoginViewModel(private val repo: AuthRepository) : ViewModel() {
             return
         }
         if (_state.value.loading) return
-        viewModelScope.launch {
+        scope().launch {
             _state.update { it.copy(loading = true, error = null, adminMode = adminMode) }
             repo.login(username, password).fold(
                 onSuccess = { user ->

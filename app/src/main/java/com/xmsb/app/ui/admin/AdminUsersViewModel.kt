@@ -9,6 +9,7 @@ import com.xmsb.app.AppContainer
 import com.xmsb.app.data.model.User
 import com.xmsb.app.data.repo.AdminRepository
 import com.xmsb.app.data.repo.AdminWriteResult
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
@@ -37,6 +38,8 @@ sealed class AdminUsersEvent {
     data class FormError(val message: String) : AdminUsersEvent()
     /** 列表操作失败：错误弹窗。 */
     data class ActionError(val message: String) : AdminUsersEvent()
+    /** 401/403：保持权限/会话失效状态，关闭表单并提示，不把按钮恢复成可重试假象。 */
+    data class AccessBlocked(val access: AdminAccess) : AdminUsersEvent()
 }
 
 /**
@@ -49,7 +52,10 @@ sealed class AdminUsersEvent {
 class AdminUsersViewModel(
     private val repo: AdminRepository,
     val selfUserId: Int,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
 ) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiState(
         val loading: Boolean = true,
@@ -64,6 +70,7 @@ class AdminUsersViewModel(
         val appliedRole: String? = null,
         val appliedStatus: String? = null,
         val inFlight: Set<String> = emptySet(),
+        val accessBlocked: AdminAccess = AdminAccess.NONE,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -98,6 +105,7 @@ class AdminUsersViewModel(
 
     /** 查询：应用当前草稿并回到第 1 页。 */
     fun applyFilters() {
+        if (_state.value.accessBlocked.blocked) return
         val st = _state.value
         appliedQuery = st.draftQuery.trim()
         appliedRole = st.draftRole
@@ -142,12 +150,13 @@ class AdminUsersViewModel(
     }
 
     private fun fetch() {
+        if (_state.value.accessBlocked.blocked) return
         val page = currentPage
         val offset = (page - 1) * PAGE_SIZE
         val currentSeq = ++seq
         job?.cancel()
         _state.update { it.copy(loading = true, error = null, page = page) }
-        job = viewModelScope.launch {
+        job = scope().launch {
             val result = repo.users(
                 q = appliedQuery.takeIf { it.isNotBlank() },
                 role = appliedRole,
@@ -179,7 +188,11 @@ class AdminUsersViewModel(
                 onFailure = { e ->
                     when (val failure = e.toAdminFailure("加载账号失败")) {
                         is AdminFailure.Message -> _state.update { it.copy(loading = false, error = failure.text) }
-                        else -> _state.update { it.copy(loading = true, error = null) }
+                        else -> {
+                            val access = failure.toAdminAccess()
+                            _state.update { it.copy(loading = false, error = null, accessBlocked = access) }
+                            _events.trySend(AdminUsersEvent.AccessBlocked(access))
+                        }
                     }
                 },
             )
@@ -190,6 +203,7 @@ class AdminUsersViewModel(
 
     /** 角色切换：PATCH {role}；角色未变化直接忽略。 */
     fun changeRole(user: User, role: String) {
+        if (_state.value.accessBlocked.blocked) return
         val target = role.trim().lowercase(Locale.ROOT)
         if (target != ROLE_ADMIN && target != ROLE_USER) return
         if (target == user.role.trim().lowercase(Locale.ROOT)) return
@@ -212,6 +226,7 @@ class AdminUsersViewModel(
 
     /** 启用/禁用：PATCH {status}（active <-> disabled）。 */
     fun toggleStatus(user: User) {
+        if (_state.value.accessBlocked.blocked) return
         val active = user.status.trim().lowercase(Locale.ROOT) == STATUS_ACTIVE
         val target = if (active) STATUS_DISABLED else STATUS_ACTIVE
         val key = statusKey(user.id)
@@ -235,6 +250,7 @@ class AdminUsersViewModel(
 
     /** 重置密码：禁止重置当前登录管理员自己；成功后刷新、Toast，并把一次性临时密码作为事件交给 UI。 */
     fun resetPassword(user: User) {
+        if (_state.value.accessBlocked.blocked) return
         if (user.id == selfUserId) {
             _events.trySend(AdminUsersEvent.ActionError("不能重置当前登录账号的密码"))
             return
@@ -269,6 +285,8 @@ class AdminUsersViewModel(
      * @return 校验失败文案（同步返回，由表单显示且不关闭）；null 表示校验通过、写入已发起（结果走 events）。
      */
     internal fun submitCreateUser(form: AdminUserForm): String? {
+        val blocked = _state.value.accessBlocked
+        if (blocked.blocked) return blocked.message()
         val check = AdminWriteRules.checkUser(form)
         if (check is UserFormCheck.Invalid) return check.message
         val value = (check as UserFormCheck.Valid).value
@@ -316,7 +334,11 @@ class AdminUsersViewModel(
             is AdminWriteResult.Success -> onSuccess(result.value)
             is AdminWriteResult.Failure -> when (val failure = result.failure) {
                 is AdminFailure.Message -> onFailure(failure.text)
-                AdminFailure.Forbidden, AdminFailure.Unauthorized -> Unit
+                AdminFailure.Forbidden, AdminFailure.Unauthorized -> {
+                    val access = failure.toAdminAccess()
+                    _state.update { it.copy(accessBlocked = access) }
+                    _events.trySend(AdminUsersEvent.AccessBlocked(access))
+                }
             }
         }
     }
@@ -326,7 +348,7 @@ class AdminUsersViewModel(
         if (key in inFlight) return
         inFlight.add(key)
         syncInFlight()
-        val mutation = viewModelScope.launch(start = CoroutineStart.LAZY) {
+        val mutation = scope().launch(start = CoroutineStart.LAZY) {
             try {
                 block()
             } finally {
@@ -335,6 +357,7 @@ class AdminUsersViewModel(
                 syncInFlight()
             }
         }
+        // 先登记 map 再 start：即使注入的立即调度器同步执行完 finally 清表，也不会被写回已完成 Job
         mutationJobs[key] = mutation
         mutation.start()
     }

@@ -32,6 +32,8 @@ import com.xmsb.app.databinding.ItemHomeDistBinding
 import com.xmsb.app.databinding.ItemHomeRecBinding
 import com.xmsb.app.databinding.ItemHomeTodoBinding
 import com.xmsb.app.ui.common.applyValueBadge
+import com.xmsb.app.ui.common.UiAnnouncer
+import com.xmsb.app.ui.common.UiCopy
 import com.xmsb.app.ui.common.scaleSelectedTab
 import com.xmsb.app.ui.main.MainActivity
 import com.xmsb.app.util.displayPublishedAt
@@ -39,6 +41,7 @@ import com.xmsb.app.util.dp
 import com.xmsb.app.util.dpInt
 import com.xmsb.app.util.formatRelativeTime
 import com.xmsb.app.util.isHighValue
+import com.xmsb.app.util.NetworkWatcher
 import com.xmsb.app.util.valuePercent
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +61,8 @@ class HomeFragment : Fragment() {
     private var renderedDistTotal: Int = -1
     private var homeTab: Int = 0
     private var suppressHomeTab: Boolean = false
+    private val stateAnnouncer = UiAnnouncer()
+    private var networkWatcher: NetworkWatcher? = null
 
     // fragment 基础包没有 viewModels 委托（fragment-ktx 未引入），显式构造 ViewModelProvider
     private val viewModel: HomeViewModel by lazy {
@@ -135,7 +140,11 @@ class HomeFragment : Fragment() {
             val started = viewModel.load(force = true)
             if (!started) b.swipeRefresh.isRefreshing = false
         }
-        b.tvError.setOnClickListener { viewModel.load(force = true) }
+        b.tvError.setOnClickListener { retryFailedBlocks() }
+        b.tvLatestEmpty.setOnClickListener { viewModel.retryBlock(HomeViewModel.Block.LATEST) }
+        b.tvRecEmpty.setOnClickListener { viewModel.retryBlock(HomeViewModel.Block.RECOMMENDATIONS) }
+        b.tvTodoEmpty.setOnClickListener { viewModel.retryBlock(HomeViewModel.Block.TODOS) }
+        b.tvDistEmpty.setOnClickListener { viewModel.retryBlock(HomeViewModel.Block.DISTRIBUTION) }
         // 列表滚离顶部：顶栏按 IT之家 appbar_elevation 抬升投影
         b.svHome.setOnScrollChangeListener(object : NestedScrollView.OnScrollChangeListener {
             override fun onScrollChange(v: NestedScrollView, scrollX: Int, scrollY: Int, oldScrollX: Int, oldScrollY: Int) {
@@ -166,10 +175,15 @@ class HomeFragment : Fragment() {
         if (!isHidden) {
             startAutoRefresh()
             syncTopBarElevation()
+            if (networkWatcher == null) {
+                networkWatcher = NetworkWatcher(requireContext()) { retryFailedBlocks() }
+            }
+            networkWatcher?.start()
         }
     }
 
     override fun onPause() {
+        networkWatcher?.stop()
         super.onPause()
         stopAutoRefresh()
     }
@@ -191,6 +205,8 @@ class HomeFragment : Fragment() {
 
     override fun onDestroyView() {
         stopAutoRefresh()
+        networkWatcher?.stop()
+        networkWatcher = null
         _binding?.let { b ->
             b.homeTabBar.setOnTabSelectListener(null)
             b.homeTabPager.adapter = null
@@ -235,6 +251,15 @@ class HomeFragment : Fragment() {
 
     private fun mainActivity(): MainActivity = requireActivity() as MainActivity
 
+    /** 离线恢复后只重试失败区块，不重跑已成功区块。 */
+    private fun retryFailedBlocks() {
+        val st = viewModel.state.value
+        if (st.latestFailed) viewModel.retryBlock(HomeViewModel.Block.LATEST)
+        if (st.recommendationsFailed) viewModel.retryBlock(HomeViewModel.Block.RECOMMENDATIONS)
+        if (st.todosFailed) viewModel.retryBlock(HomeViewModel.Block.TODOS)
+        if (st.distributionFailed) viewModel.retryBlock(HomeViewModel.Block.DISTRIBUTION)
+    }
+
     private fun render(state: HomeViewModel.UiState) {
         val b = _binding ?: return
         if (!state.loading) b.swipeRefresh.isRefreshing = false
@@ -242,6 +267,7 @@ class HomeFragment : Fragment() {
         if (state.error != null) {
             b.tvError.visibility = View.VISIBLE
             b.tvError.text = state.error
+            if (stateAnnouncer.shouldAnnounce(state.error)) b.tvError.announceForAccessibility(state.error)
         } else {
             b.tvError.visibility = View.GONE
         }
@@ -254,29 +280,39 @@ class HomeFragment : Fragment() {
 
         val placeholder = "—"
         b.tvStatToday.text =
-            if (state.initialLoaded && state.todayCount != null) state.todayCount.toString() else placeholder
+            if (state.latestLoaded && state.todayCount != null) state.todayCount.toString() else placeholder
         b.tvStatHigh.text =
-            if (state.initialLoaded && state.highRelevanceCount != null) state.highRelevanceCount.toString() else placeholder
+            if (state.latestLoaded && state.highRelevanceCount != null) state.highRelevanceCount.toString() else placeholder
         b.tvStatPending.text =
-            if (state.initialLoaded && state.pendingCount != null) state.pendingCount.toString() else placeholder
+            if (state.todosLoaded && state.pendingCount != null) state.pendingCount.toString() else placeholder
 
         val latestNote = when {
+            state.latest.isEmpty() && state.latestLoading -> "正在加载…"
             state.latest.isEmpty() && state.latestFailed -> "最新公告加载失败，点击重试或下拉刷新"
-            state.latest.isEmpty() -> if (!state.initialLoaded) "正在加载…" else "暂无公告"
-            state.latestFailed -> "加载失败，当前显示上次结果"
+            state.latest.isEmpty() && !state.latestLoaded -> "正在加载…"
+            state.latest.isEmpty() -> "暂无公告"
+            state.latestFailed -> UiCopy.staleText(state.latestUpdatedAt, "最新公告更新失败")
             else -> ""
         }
         b.tvLatestEmpty.text = latestNote
         b.tvLatestEmpty.visibility = if (latestNote.isEmpty()) View.GONE else View.VISIBLE
+        b.tvLatestEmpty.isClickable = state.latestFailed
+        b.tvLatestEmpty.isFocusable = state.latestFailed
+        b.tvLatestEmpty.contentDescription = if (state.latestFailed) "$latestNote，点击重试" else latestNote
 
         val todoNote = when {
-            state.todos.isEmpty() && state.todosFailed -> "待办加载失败，稍后自动重试"
-            state.todos.isEmpty() -> if (!state.initialLoaded) "正在加载…" else "暂无待办申报事项"
-            state.todosFailed -> "加载失败，当前显示上次待办"
+            state.todos.isEmpty() && state.todosLoading -> "正在加载…"
+            state.todos.isEmpty() && state.todosFailed -> "待办加载失败，点击重试"
+            state.todos.isEmpty() && !state.todosLoaded -> "正在加载…"
+            state.todos.isEmpty() -> "暂无待办申报事项"
+            state.todosFailed -> UiCopy.staleText(state.todosUpdatedAt, "待办更新失败")
             else -> ""
         }
         b.tvTodoEmpty.text = todoNote
         b.tvTodoEmpty.visibility = if (todoNote.isEmpty()) View.GONE else View.VISIBLE
+        b.tvTodoEmpty.isClickable = state.todosFailed
+        b.tvTodoEmpty.isFocusable = state.todosFailed
+        b.tvTodoEmpty.contentDescription = if (state.todosFailed) "$todoNote，点击重试" else todoNote
 
         // Top10 推荐
         b.tvRecMore.visibility = if (state.recommendations.isNotEmpty()) View.VISIBLE else View.GONE
@@ -288,22 +324,32 @@ class HomeFragment : Fragment() {
             hintBase
         }
         val recNote = when {
-            state.recommendations.isEmpty() && state.recommendationsFailed -> "推荐内容加载失败，稍后将自动重试"
-            state.recommendations.isEmpty() -> if (!state.initialLoaded) "正在加载…" else "暂无推荐内容"
-            state.recommendationsFailed -> "推荐加载失败，当前显示上次结果"
+            state.recommendations.isEmpty() && state.recommendationsLoading -> "正在加载…"
+            state.recommendations.isEmpty() && state.recommendationsFailed -> "推荐内容加载失败，点击重试"
+            state.recommendations.isEmpty() && !state.recommendationsLoaded -> "正在加载…"
+            state.recommendations.isEmpty() -> "暂无推荐内容"
+            state.recommendationsFailed -> UiCopy.staleText(state.recommendationsUpdatedAt, "推荐更新失败")
             else -> ""
         }
         b.tvRecEmpty.text = recNote
         b.tvRecEmpty.visibility = if (recNote.isEmpty()) View.GONE else View.VISIBLE
+        b.tvRecEmpty.isClickable = state.recommendationsFailed
+        b.tvRecEmpty.isFocusable = state.recommendationsFailed
+        b.tvRecEmpty.contentDescription = if (state.recommendationsFailed) "$recNote，点击重试" else recNote
 
         val distNote = when {
-            state.distribution.isEmpty() && state.distributionFailed -> "分类分布加载失败，稍后自动重试"
-            state.distribution.isEmpty() -> if (!state.initialLoaded) "正在加载…" else "暂无分类统计"
-            state.distributionFailed -> "分类分布加载失败，当前显示上次结果"
+            state.distribution.isEmpty() && state.distributionLoading -> "正在加载…"
+            state.distribution.isEmpty() && state.distributionFailed -> "分类分布加载失败，点击重试"
+            state.distribution.isEmpty() && !state.distributionLoaded -> "正在加载…"
+            state.distribution.isEmpty() -> "暂无分类统计"
+            state.distributionFailed -> UiCopy.staleText(state.distributionUpdatedAt, "分类分布更新失败")
             else -> ""
         }
         b.tvDistEmpty.text = distNote
         b.tvDistEmpty.visibility = if (distNote.isEmpty()) View.GONE else View.VISIBLE
+        b.tvDistEmpty.isClickable = state.distributionFailed
+        b.tvDistEmpty.isFocusable = state.distributionFailed
+        b.tvDistEmpty.contentDescription = if (state.distributionFailed) "$distNote，点击重试" else distNote
 
         renderActiveLists(state)
     }

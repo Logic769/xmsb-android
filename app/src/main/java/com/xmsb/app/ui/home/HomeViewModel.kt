@@ -9,18 +9,16 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.xmsb.app.AppContainer
 import com.xmsb.app.constants.Categories
 import com.xmsb.app.data.model.ArticleSummary
-import com.xmsb.app.data.model.CategoryDef
-import com.xmsb.app.data.model.CategoryStat
 import com.xmsb.app.data.model.TodoItem
-import com.xmsb.app.data.repo.ArticlePage
 import com.xmsb.app.data.repo.ArticleQuery
 import com.xmsb.app.data.repo.ArticleRepository
-import com.xmsb.app.data.repo.RecommendationResult
-import com.xmsb.app.data.repo.TodoResult
+import com.xmsb.app.ui.common.UiCopy
 import com.xmsb.app.util.dayPart
 import com.xmsb.app.util.formatClockTime
 import com.xmsb.app.util.isHighValue
 import com.xmsb.app.util.isYmd
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,12 +29,20 @@ import kotlinx.coroutines.launch
 import org.joda.time.LocalDate
 
 /**
- * 首页：3 统计卡 + 近期申报截止 + 推荐 Top10 + 分类分布（分块降级，口径对齐 insight-web HomeView）。
- * - 今日新增：最新 100 篇里 published_at 日期 == 今天
- * - 近 7 天高价值：最新 100 篇里 published_at 落在含今天 7 天窗口且 value_band=high（缺失时回退价值分 ≥80 分）
- * - 待办：/v1/todos 的 meta.total（尚未到期的项目申报截止数）
+ * 首页：3 统计卡 + 近期申报截止 + 推荐 Top10 + 分类分布。
+ * 四个区块各自独立加载与发布：公告列表先到先显示，慢推荐/待办不阻塞首屏；
+ * 失败保留旧区块并标记更新时间，支持只重试失败区块（不重跑全部 API）。
  */
-class HomeViewModel(private val repo: ArticleRepository) : ViewModel() {
+class HomeViewModel(
+    private val repo: ArticleRepository,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
+    private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val clockText: () -> String = { formatClockTime() },
+) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
+
+    enum class Block { LATEST, RECOMMENDATIONS, TODOS, DISTRIBUTION }
 
     data class DistributionItem(val id: String, val name: String, val count: Int)
 
@@ -49,157 +55,311 @@ class HomeViewModel(private val repo: ArticleRepository) : ViewModel() {
         val todoTotal: Int = 0,
         val todos: List<TodoItem> = emptyList(),
         val todosFailed: Boolean = false,
+        val todosLoading: Boolean = false,
+        val todosLoaded: Boolean = false,
+        val todosError: String? = null,
+        val todosUpdatedAt: String? = null,
         val latest: List<ArticleSummary> = emptyList(),
         val latestFailed: Boolean = false,
+        val latestLoading: Boolean = false,
+        val latestLoaded: Boolean = false,
+        val latestError: String? = null,
+        val latestUpdatedAt: String? = null,
         val recommendations: List<ArticleSummary> = emptyList(),
         val personalized: Boolean = false,
         val recommendationsFailed: Boolean = false,
+        val recommendationsLoading: Boolean = false,
+        val recommendationsLoaded: Boolean = false,
+        val recommendationsError: String? = null,
+        val recommendationsUpdatedAt: String? = null,
         val distribution: List<DistributionItem> = emptyList(),
         val distributionFailed: Boolean = false,
+        val distributionLoading: Boolean = false,
+        val distributionLoaded: Boolean = false,
+        val distributionError: String? = null,
+        val distributionUpdatedAt: String? = null,
         val totalArticles: Int = 0,
         val refreshedAt: String? = null,
         val error: String? = null,
     )
 
-    private data class Parts(
-        val pageOk: Boolean,
-        val page: ArticlePage?,
-        val recOk: Boolean,
-        val rec: RecommendationResult?,
-        val todoOk: Boolean,
-        val todo: TodoResult?,
-        val distOk: Boolean,
-        val categories: List<CategoryDef>,
-        val stats: List<CategoryStat>,
-    )
-
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    private var inFlight = false
+    /** 保护 activeBlocks/blockSeq/blockJobs/lastAttemptAt 的跨线程读写（协程运行在 Dispatchers.Default）。 */
+    private val lock = Any()
     private var lastAttemptAt = 0L
+    private val blockJobs = mutableMapOf<Block, Job>()
+    private val blockSeq = mutableMapOf<Block, Int>()
+    private val activeBlocks = mutableSetOf<Block>()
 
-    /** 是否真正发起了加载（已在途则返回 false，给下拉刷新收指示器用）。 */
+    private fun isCurrentSeq(block: Block, seq: Int): Boolean = synchronized(lock) {
+        (blockSeq[block] ?: 0) == seq
+    }
+
+    /** 是否真正发起了加载（已在途或 TTL 内返回 false，给下拉刷新收指示器用）。 */
     fun load(force: Boolean = false): Boolean {
-        if (inFlight) return false
-        val now = SystemClock.elapsedRealtime()
-        if (!force && _state.value.initialLoaded && lastAttemptAt != 0L && now - lastAttemptAt < LOAD_TTL_MS) {
-            return false
-        }
-        inFlight = true
-        viewModelScope.launch {
-            var allFailed = false
-            try {
-                _state.update { it.copy(loading = true) }
-                val today = LocalDate.now()
-                val todayText = today.toString()
-                val windowStart = today.minusDays(6).toString()
-
-                val parts = coroutineScope {
-                    val pageD = async { repo.listArticles(ArticleQuery(limit = 100, offset = 0)) }
-                    val statsD = async { repo.categoryStats() }
-                    val catsD = async { repo.categories() }
-                    val recD = async { repo.recommendations(10) }
-                    val todoD = async { repo.todos(5) }
-                    val pageR = pageD.await()
-                    val statsR = statsD.await()
-                    val catsR = catsD.await()
-                    val recR = recD.await()
-                    val todoR = todoD.await()
-                    Parts(
-                        pageOk = pageR.isSuccess,
-                        page = pageR.getOrNull(),
-                        recOk = recR.isSuccess,
-                        rec = recR.getOrNull(),
-                        todoOk = todoR.isSuccess,
-                        todo = todoR.getOrNull(),
-                        distOk = statsR.isSuccess && catsR.isSuccess,
-                        categories = catsR.getOrNull().orEmpty(),
-                        stats = statsR.getOrNull().orEmpty(),
-                    )
-                }
-
-                val failed = mutableListOf<String>()
-                if (!parts.pageOk) failed += "公告列表"
-                if (!parts.recOk) failed += "推荐"
-                if (!parts.todoOk) failed += "待办"
-                if (!parts.distOk) failed += "分类分布"
-                allFailed = failed.size >= FAILED_BLOCK_COUNT
-
-                val pageItems = parts.page?.items.orEmpty()
-                val latestItems = pageItems.take(20)
-                val todayCount = if (parts.pageOk) {
-                    pageItems.count { dayPart(it.publishedAt) == todayText }
-                } else {
-                    null
-                }
-                val highCount = if (parts.pageOk) {
-                    pageItems.count { item ->
-                        val day = dayPart(item.publishedAt)
-                        isYmd(day) && day >= windowStart && day <= todayText &&
-                            isHighValue(item.valueScore, item.relevanceScore, item.valueBand)
-                    }
-                } else {
-                    null
-                }
-
-                val nameById = parts.categories.associate { it.id to it.name }
-                val distribution = if (parts.distOk) {
-                    parts.stats
-                        .map {
-                            DistributionItem(
-                                id = it.category,
-                                name = nameById[it.category] ?: Categories.name(it.category),
-                                count = it.count,
-                            )
-                        }
-                        .sortedByDescending { it.count }
-                } else {
-                    emptyList()
-                }
-
-                val previous = _state.value
-                val errorText =
-                    when {
-                        failed.isEmpty() -> null
-                        allFailed -> "数据加载失败：${failed.joinToString("、")}，点击重试"
-                        else -> "部分数据加载失败：${failed.joinToString("、")}，点击重试"
-                    }
-                val refreshedAt =
-                    if (failed.isEmpty()) formatClockTime() else previous.refreshedAt
-                _state.update {
-                    it.copy(
-                        initialLoaded = true,
-                        loading = false,
-                        todayCount = if (parts.pageOk) todayCount else previous.todayCount,
-                        highRelevanceCount = if (parts.pageOk) highCount else previous.highRelevanceCount,
-                        pendingCount = if (parts.todoOk) parts.todo?.total else previous.pendingCount,
-                        todoTotal = if (parts.todoOk) parts.todo?.total ?: 0 else previous.todoTotal,
-                        todos = if (parts.todoOk) parts.todo?.items.orEmpty() else previous.todos,
-                        todosFailed = !parts.todoOk,
-                        latest = if (parts.pageOk) latestItems else previous.latest,
-                        latestFailed = !parts.pageOk,
-                        recommendations = if (parts.recOk) parts.rec?.items.orEmpty() else previous.recommendations,
-                        personalized = if (parts.recOk) parts.rec?.personalized ?: false else previous.personalized,
-                        recommendationsFailed = !parts.recOk,
-                        distribution = if (parts.distOk) distribution else previous.distribution,
-                        distributionFailed = !parts.distOk,
-                        totalArticles = if (parts.pageOk) parts.page?.total ?: 0 else previous.totalArticles,
-                        refreshedAt = refreshedAt,
-                        error = errorText,
-                    )
-                }
-            } finally {
-                inFlight = false
-                lastAttemptAt = if (allFailed) 0L else SystemClock.elapsedRealtime()
-                if (_state.value.loading) _state.update { it.copy(loading = false) }
+        val now = elapsedMs()
+        synchronized(lock) {
+            if (!force && activeBlocks.isNotEmpty()) return false
+            if (!force && _state.value.initialLoaded && lastAttemptAt != 0L && now - lastAttemptAt < LOAD_TTL_MS) {
+                return false
             }
+            if (force) {
+                activeBlocks.toList().forEach { cancelBlock(it) }
+            }
+            Block.values().forEach { startBlock(it) }
+            _state.update { it.copy(loading = true) }
         }
         return true
     }
 
+    /** 只重试单个区块（公告/推荐/待办/分类分布），不重跑其它已成功区块。 */
+    fun retryBlock(block: Block): Boolean {
+        synchronized(lock) {
+            if (block in activeBlocks) return false
+            startBlock(block)
+            _state.update { it.copy(loading = true) }
+        }
+        return true
+    }
+
+    private fun cancelBlock(block: Block) {
+        synchronized(lock) {
+            blockSeq[block] = (blockSeq[block] ?: 0) + 1
+            blockJobs.remove(block)?.cancel()
+            activeBlocks.remove(block)
+        }
+    }
+
+    private fun startBlock(block: Block) {
+        synchronized(lock) {
+            blockJobs.remove(block)?.cancel()
+            val seq = (blockSeq[block] ?: 0) + 1
+            blockSeq[block] = seq
+            activeBlocks.add(block)
+            markBlockLoading(block)
+            val job = scope().launch {
+                try {
+                    when (block) {
+                        Block.LATEST -> fetchLatest(seq)
+                        Block.RECOMMENDATIONS -> fetchRecommendations(seq)
+                        Block.TODOS -> fetchTodos(seq)
+                        Block.DISTRIBUTION -> fetchDistribution(seq)
+                    }
+                } finally {
+                    finishBlock(block, seq)
+                }
+            }
+            blockJobs[block] = job
+        }
+    }
+
+    private fun markBlockLoading(block: Block) {
+        _state.update { st ->
+            when (block) {
+                Block.LATEST -> st.copy(latestLoading = true, latestError = null)
+                Block.RECOMMENDATIONS -> st.copy(recommendationsLoading = true, recommendationsError = null)
+                Block.TODOS -> st.copy(todosLoading = true, todosError = null)
+                Block.DISTRIBUTION -> st.copy(distributionLoading = true, distributionError = null)
+            }
+        }
+    }
+
+    private suspend fun fetchLatest(seq: Int) {
+        val result = repo.listArticles(ArticleQuery(limit = 100, offset = 0))
+        if (!isCurrentSeq(Block.LATEST, seq)) return
+        result.fold(
+            onSuccess = { page ->
+                val today = LocalDate.now()
+                val todayText = today.toString()
+                val windowStart = today.minusDays(6).toString()
+                val todayCount = page.items.count { dayPart(it.publishedAt) == todayText }
+                val highCount = page.items.count { item ->
+                    val day = dayPart(item.publishedAt)
+                    isYmd(day) && day >= windowStart && day <= todayText &&
+                        isHighValue(item.valueScore, item.relevanceScore, item.valueBand)
+                }
+                _state.update {
+                    it.copy(
+                        latest = page.items.take(20),
+                        todayCount = todayCount,
+                        highRelevanceCount = highCount,
+                        totalArticles = page.total,
+                        latestFailed = false,
+                        latestError = null,
+                        latestLoaded = true,
+                        latestLoading = false,
+                        latestUpdatedAt = clockText(),
+                    )
+                }
+            },
+            onFailure = { e ->
+                _state.update {
+                    it.copy(
+                        latestFailed = true,
+                        latestError = UiCopy.errorText(e, "公告列表加载失败"),
+                        latestLoaded = true,
+                        latestLoading = false,
+                    )
+                }
+            },
+        )
+    }
+
+    private suspend fun fetchRecommendations(seq: Int) {
+        val result = repo.recommendations(10)
+        if (!isCurrentSeq(Block.RECOMMENDATIONS, seq)) return
+        result.fold(
+            onSuccess = { rec ->
+                _state.update {
+                    it.copy(
+                        recommendations = rec.items,
+                        personalized = rec.personalized,
+                        recommendationsFailed = false,
+                        recommendationsError = null,
+                        recommendationsLoaded = true,
+                        recommendationsLoading = false,
+                        recommendationsUpdatedAt = clockText(),
+                    )
+                }
+            },
+            onFailure = { e ->
+                _state.update {
+                    it.copy(
+                        recommendationsFailed = true,
+                        recommendationsError = UiCopy.errorText(e, "推荐加载失败"),
+                        recommendationsLoaded = true,
+                        recommendationsLoading = false,
+                    )
+                }
+            },
+        )
+    }
+
+    private suspend fun fetchTodos(seq: Int) {
+        val result = repo.todos(5)
+        if (!isCurrentSeq(Block.TODOS, seq)) return
+        result.fold(
+            onSuccess = { todo ->
+                _state.update {
+                    it.copy(
+                        pendingCount = todo.total,
+                        todoTotal = todo.total,
+                        todos = todo.items,
+                        todosFailed = false,
+                        todosError = null,
+                        todosLoaded = true,
+                        todosLoading = false,
+                        todosUpdatedAt = clockText(),
+                    )
+                }
+            },
+            onFailure = { e ->
+                _state.update {
+                    it.copy(
+                        todosFailed = true,
+                        todosError = UiCopy.errorText(e, "待办加载失败"),
+                        todosLoaded = true,
+                        todosLoading = false,
+                    )
+                }
+            },
+        )
+    }
+
+    private suspend fun fetchDistribution(seq: Int) {
+        val (statsR, catsR) = coroutineScope {
+            val statsD = async { repo.categoryStats() }
+            val catsD = async { repo.categories() }
+            statsD.await() to catsD.await()
+        }
+        if (!isCurrentSeq(Block.DISTRIBUTION, seq)) return
+        if (statsR.isSuccess && catsR.isSuccess) {
+            val nameById = catsR.getOrNull().orEmpty().associate { it.id to it.name }
+            val items = statsR.getOrNull().orEmpty()
+                .map {
+                    DistributionItem(
+                        id = it.category,
+                        name = nameById[it.category] ?: Categories.name(it.category),
+                        count = it.count,
+                    )
+                }
+                .sortedByDescending { it.count }
+            _state.update {
+                it.copy(
+                    distribution = items,
+                    distributionFailed = false,
+                    distributionError = null,
+                    distributionLoaded = true,
+                    distributionLoading = false,
+                    distributionUpdatedAt = clockText(),
+                )
+            }
+        } else {
+            val e = statsR.exceptionOrNull() ?: catsR.exceptionOrNull()
+            _state.update {
+                it.copy(
+                    distributionFailed = true,
+                    distributionError = UiCopy.errorText(e, "分类分布加载失败"),
+                    distributionLoaded = true,
+                    distributionLoading = false,
+                )
+            }
+        }
+    }
+
+    private fun finishBlock(block: Block, seq: Int) {
+        val shouldSync = synchronized(lock) {
+            if ((blockSeq[block] ?: 0) != seq) {
+                false
+            } else {
+                activeBlocks.remove(block)
+                blockJobs.remove(block)
+                true
+            }
+        }
+        if (shouldSync) syncOverall()
+    }
+
+    /**
+     * 在同一把锁 + 同一状态快照内计算 loading/error/refreshedAt：
+     * 避免旧实现“activeBlocks 在 update 外读取、loading 在 lambda 内读取”导致
+     * loading=false 但 refreshedAt 仍为 null 的竞态窗口。
+     */
+    private fun syncOverall() {
+        synchronized(lock) {
+            val st = _state.value
+            val failed = buildList {
+                if (st.latestFailed) add("公告列表")
+                if (st.recommendationsFailed) add("推荐")
+                if (st.todosFailed) add("待办")
+                if (st.distributionFailed) add("分类分布")
+            }
+            val allFailed = failed.size >= FAILED_BLOCK_COUNT
+            val errorText = when {
+                failed.isEmpty() -> null
+                allFailed -> "数据加载失败：${failed.joinToString("、")}，点击重试"
+                else -> "部分数据加载失败：${failed.joinToString("、")}，点击重试"
+            }
+            val anyLoaded = st.latestLoaded || st.recommendationsLoaded || st.todosLoaded || st.distributionLoaded
+            val idle = activeBlocks.isEmpty()
+            val refreshedAt = if (idle && failed.isEmpty()) clockText() else st.refreshedAt
+            if (idle) {
+                lastAttemptAt = if (allFailed) 0L else elapsedMs()
+            }
+            _state.update {
+                it.copy(
+                    initialLoaded = it.initialLoaded || anyLoaded,
+                    loading = !idle,
+                    error = errorText,
+                    refreshedAt = refreshedAt,
+                )
+            }
+        }
+    }
+
     companion object {
-        /** 分块数量：公告列表 / 推荐 / 待办 / 分类分布；全部失败时不刷新「更新于」。 */
         private const val LOAD_TTL_MS = 60_000L
         private const val FAILED_BLOCK_COUNT = 4
 

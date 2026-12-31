@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.xmsb.app.App
 import com.xmsb.app.data.model.User
 import com.xmsb.app.databinding.FragmentAdminUsersBinding
+import com.xmsb.app.ui.common.UiAnnouncer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -54,6 +55,7 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
     private var errorDialog: AlertDialog? = null
     private var createSheet: UserCreateSheet? = null
     private var tempPasswordDialog: TempPasswordDialog? = null
+    private val stateAnnouncer = UiAnnouncer()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -176,6 +178,13 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
                 }
             }
             is AdminUsersEvent.ActionError -> showErrorDialog(event.message)
+            is AdminUsersEvent.AccessBlocked -> {
+                createSheet?.clearSensitive()
+                createSheet?.dismiss()
+                switchRoleDialog?.dismiss()
+                resetConfirmDialog?.dismiss()
+                showErrorDialog("${event.access.title()}\n${event.access.message()}")
+            }
         }
     }
 
@@ -274,6 +283,23 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
     private fun render(state: AdminUsersViewModel.UiState) {
         val b = _binding ?: return
         b.tvUsersCount.text = "共 ${state.total} 个账号"
+        if (state.accessBlocked.blocked) {
+            val access = state.accessBlocked
+            adapter?.submit(emptyList(), emptySet())
+            b.btnAddUser.isEnabled = false
+            b.btnAddUser.alpha = 0.4f
+            b.btnQuery.isEnabled = false
+            b.btnQuery.alpha = 0.4f
+            showState(b, access.title(), access.message(), showRetry = false, showAdd = false)
+            b.llPager.visibility = View.GONE
+            val msg = "${access.title()}，${access.message()}"
+            if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
+            return
+        }
+        b.btnAddUser.isEnabled = true
+        b.btnAddUser.alpha = 1f
+        b.btnQuery.isEnabled = true
+        b.btnQuery.alpha = 1f
         if (b.etQuery.text?.toString() != state.draftQuery) {
             b.etQuery.setText(state.draftQuery)
             b.etQuery.setSelection(state.draftQuery.length)

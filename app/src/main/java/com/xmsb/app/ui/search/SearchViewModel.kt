@@ -14,6 +14,9 @@ import com.xmsb.app.constants.SourceNames
 import com.xmsb.app.data.local.Prefs
 import com.xmsb.app.data.model.ArticleSummary
 import com.xmsb.app.data.model.IndustryDef
+import com.xmsb.app.data.model.PageScopes
+import com.xmsb.app.data.model.normalizeTotalScope
+import com.xmsb.app.data.model.pageCountForScope
 import com.xmsb.app.data.model.SearchItem
 import com.xmsb.app.data.model.SearchPayload
 import com.xmsb.app.data.model.SourceStat
@@ -21,11 +24,13 @@ import com.xmsb.app.data.model.TagDef
 import com.xmsb.app.data.repo.ArticleQuery
 import com.xmsb.app.data.repo.ArticleRepository
 import com.xmsb.app.data.repo.buildSearchQuery
+import com.xmsb.app.ui.common.UiCopy
 import com.xmsb.app.ui.category.CategoryFilter
 import com.xmsb.app.ui.category.isRangeInverted
 import com.xmsb.app.ui.category.resolveRange
 import com.xmsb.app.util.isHighValue
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +56,8 @@ data class SearchCard(
     val valueScore: Double? = null,
     val valueBand: String? = null,
     val relevanceScore: Double? = null,
+    /** semantic / keyword / keyword_complement（补集项不得当作语义命中）。 */
+    val retrieval: String? = null,
 )
 
 private fun SearchItem.toCard(): SearchCard = SearchCard(
@@ -67,6 +74,7 @@ private fun SearchItem.toCard(): SearchCard = SearchCard(
     valueScore = valueScore,
     valueBand = valueBand,
     relevanceScore = relevanceScore,
+    retrieval = retrieval,
 )
 
 private fun ArticleSummary.toCard(): SearchCard = SearchCard(
@@ -98,7 +106,11 @@ class SearchViewModel(
     private val prefs: Prefs,
     private val json: Json,
     private val handle: SavedStateHandle? = null,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
+    private val elapsedClock: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiState(
         val keyword: String = "",
@@ -127,6 +139,9 @@ class SearchViewModel(
         // 浏览模式（无关键词 + 单个大类，服务端分页）
         val browseCards: List<SearchCard> = emptyList(),
         val browseTotal: Int = 0,
+        /** GET /v1/articles meta.total_scope；仅显式 exact 为精确总数。 */
+        val browseTotalScope: String? = null,
+        val browseHasMore: Boolean? = null,
         val browseUndated: Int = 0,
         // 通用
         val page: Int = 1,
@@ -146,19 +161,16 @@ class SearchViewModel(
     init {
         loadTaxonomy()
         restoreFromHandle()
-        viewModelScope.launch {
-            _state.collect { persistToHandle(it) }
-        }
     }
 
     private fun loadTaxonomy() {
-        viewModelScope.launch {
+        scope().launch {
             repo.tags().onSuccess { list -> _state.update { it.copy(tags = list) } }
         }
-        viewModelScope.launch {
+        scope().launch {
             repo.sources().onSuccess { list -> _state.update { it.copy(sources = list) } }
         }
-        viewModelScope.launch {
+        scope().launch {
             repo.industries().onSuccess { list -> _state.update { it.copy(industries = list) } }
         }
     }
@@ -197,6 +209,7 @@ class SearchViewModel(
             )
         }
         val restored = _state.value
+        persistToHandle(restored)
         if (submitted.isNotEmpty() || browseCategory(restored).isNotEmpty()) run()
     }
 
@@ -251,6 +264,7 @@ class SearchViewModel(
                 page = 1,
             )
         }
+        persistToHandle(_state.value)
         run()
     }
 
@@ -283,10 +297,13 @@ class SearchViewModel(
                 elapsedMs = null,
                 browseCards = emptyList(),
                 browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                 browseUndated = 0,
                 error = null,
             )
         }
+        persistToHandle(_state.value)
         run()
     }
 
@@ -317,12 +334,15 @@ class SearchViewModel(
                 elapsedMs = null,
                 browseCards = emptyList(),
                 browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                 browseUndated = 0,
                 loading = false,
                 error = null,
                 page = 1,
             )
         }
+        persistToHandle(_state.value)
         run()
     }
 
@@ -359,6 +379,7 @@ class SearchViewModel(
                 page = 1,
             )
         }
+        persistToHandle(_state.value)
         run()
     }
 
@@ -437,6 +458,7 @@ class SearchViewModel(
                 error = null,
             )
         }
+        persistToHandle(_state.value)
         run()
     }
 
@@ -451,10 +473,12 @@ class SearchViewModel(
             // 浏览模式是服务端分页：page 与 loading 在同一次 update 里翻转，
             // 避免界面先看到「新页码 + loading=false」的中间态而提前触发翻页后的滚动
             _state.update { it.copy(page = target, loading = true, error = null) }
+            persistToHandle(_state.value)
             run()
         } else {
             // 检索模式数据已在本地，只切页
             _state.update { it.copy(page = target) }
+            persistToHandle(_state.value)
         }
     }
 
@@ -462,6 +486,7 @@ class SearchViewModel(
         if (size !in PAGE_SIZES) return
         val cur = _state.value
         _state.update { it.copy(pageSize = size, page = 1) }
+        persistToHandle(_state.value)
         if (browseCategory(cur).isNotEmpty()) run()
     }
 
@@ -504,6 +529,8 @@ class SearchViewModel(
                     elapsedMs = null,
                     browseCards = emptyList(),
                     browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                     browseUndated = 0,
                 )
             }
@@ -521,15 +548,17 @@ class SearchViewModel(
                     elapsedMs = null,
                     browseCards = emptyList(),
                     browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                     browseUndated = 0,
                 )
             }
             return
         }
         _state.update { it.copy(loading = true, error = null) }
-        requestJob = viewModelScope.launch {
+        requestJob = scope().launch {
             if (keywordMode) {
-                val started = SystemClock.elapsedRealtime()
+                val started = elapsedClock()
                 val result = repo.search(
                     buildSearchQuery(
                         q = st.submitted,
@@ -547,7 +576,7 @@ class SearchViewModel(
                 if (seq != requestSeq) return@launch
                 result.fold(
                     onSuccess = { payload ->
-                        val elapsed = SystemClock.elapsedRealtime() - started
+                        val elapsed = elapsedClock() - started
                         val history = rememberSearch(st.submitted)
                         val cards = payload.groups.flatMap { it.items }.map { it.toCard() }
                         val visibleCount = if (st.highRelevanceOnly) {
@@ -568,21 +597,26 @@ class SearchViewModel(
                                 page = cur.page.coerceAtMost(lastPage),
                                 browseCards = emptyList(),
                                 browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                                 browseUndated = 0,
                             )
                         }
+                        persistToHandle(_state.value)
                     },
                     onFailure = { e ->
                         // 失败时清掉上一次的结果，避免「检索失败」下面还挂着旧卡片
                         _state.update {
                             it.copy(
                                 loading = false,
-                                error = e.message ?: "检索失败，请稍后再试",
+                                error = UiCopy.errorText(e, "检索失败，请稍后再试"),
                                 payload = null,
                                 searchCards = emptyList(),
                                 elapsedMs = null,
                                 browseCards = emptyList(),
                                 browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                                 browseUndated = 0,
                             )
                         }
@@ -604,7 +638,21 @@ class SearchViewModel(
                 if (seq != requestSeq) return@launch
                 result.fold(
                     onSuccess = { pageResult ->
-                        val lastPage = maxOf(1, (pageResult.total + st.pageSize - 1) / st.pageSize)
+                        val hasMore = pageResult.hasMore ?: pageResult.effectiveHasMore()
+                        val baseLast = maxOf(1, (pageResult.total + st.pageSize - 1) / st.pageSize)
+                        val exact = normalizeTotalScope(pageResult.totalScope) == PageScopes.EXACT
+                        // 非 exact：total 只是下界；已返回条目的当前页不因下界 total 被回退，空页越界才回退
+                        val lastPage = when {
+                            exact -> baseLast
+                            pageResult.items.isEmpty() && st.page > baseLast -> baseLast
+                            else -> pageCountForScope(
+                                pageResult.total,
+                                st.pageSize,
+                                pageResult.totalScope,
+                                hasMore,
+                                st.page,
+                            )
+                        }
                         if (st.page > lastPage) {
                             // 服务端分页越界：回到最后一页重取
                             _state.update { it.copy(page = lastPage) }
@@ -617,6 +665,8 @@ class SearchViewModel(
                                 error = null,
                                 browseCards = pageResult.items.map { card -> card.toCard() },
                                 browseTotal = pageResult.total,
+                                browseTotalScope = pageResult.totalScope,
+                                browseHasMore = hasMore,
                                 browseUndated = pageResult.undatedExcluded,
                                 payload = null,
                                 searchCards = emptyList(),
@@ -628,12 +678,14 @@ class SearchViewModel(
                         _state.update {
                             it.copy(
                                 loading = false,
-                                error = e.message ?: "检索失败，请稍后再试",
+                                error = UiCopy.errorText(e, "检索失败，请稍后再试"),
                                 payload = null,
                                 searchCards = emptyList(),
                                 elapsedMs = null,
                                 browseCards = emptyList(),
                                 browseTotal = 0,
+                    browseTotalScope = null,
+                    browseHasMore = null,
                                 browseUndated = 0,
                             )
                         }
@@ -685,10 +737,122 @@ class SearchViewModel(
     fun totalCount(s: UiState): Int =
         if (browseCategory(s).isNotEmpty()) s.browseTotal else (s.payload?.total ?: 0)
 
+    /** 服务端返回的检索模式：keyword / semantic / hybrid（旧响应缺失 mode 时按是否带 semantic 块推断）。 */
+    fun searchMode(s: UiState): String {
+        val p = s.payload ?: return ""
+        val mode = p.mode?.trim()?.lowercase().orEmpty()
+        if (mode in SEARCH_MODES) return mode
+        return if (p.semantic != null) "semantic" else "keyword"
+    }
+
+    fun isSemanticFallback(s: UiState): Boolean {
+        val p = s.payload ?: return false
+        return p.semanticStatus?.trim()?.lowercase() == "fallback" ||
+            !p.fallbackReason.isNullOrBlank() ||
+            !p.semantic?.fallbackReason.isNullOrBlank()
+    }
+
+    fun modeLabel(s: UiState): String = when (searchMode(s)) {
+        "semantic" -> if (isSemanticFallback(s)) "语义检索（已回退关键词）" else "语义检索"
+        "hybrid" -> if (isSemanticFallback(s)) "混合检索（已回退关键词）" else "混合检索"
+        "keyword" -> if (isSemanticFallback(s)) "关键词检索（语义不可用，已回退）" else "关键词检索"
+        else -> ""
+    }
+
+    /** 回退是可用结果而非失败：只展示服务端 user-safe 文案，不透出异常类型/堆栈/provider。 */
+    fun fallbackNotice(s: UiState): String {
+        if (!isSemanticFallback(s)) return ""
+        val p = s.payload
+        return p?.fallbackMessage?.takeIf { it.isNotBlank() }
+            ?: p?.semantic?.fallbackMessage?.takeIf { it.isNotBlank() }
+            ?: "语义检索暂不可用，已使用关键词检索"
+    }
+
+    /** 语义索引覆盖提示（index_state=updating/empty）；旧服务无 coverage 时不展示。 */
+    fun embeddingNotice(s: UiState): String {
+        val cov = s.payload?.embeddingCoverage ?: return ""
+        return when (cov.indexState?.trim()?.lowercase()) {
+            "updating" -> {
+                val missing = cov.missing ?: 0
+                if (missing > 0) "语义索引更新中（$missing 篇尚无向量）" else "语义索引更新中"
+            }
+            "empty" -> "语义索引暂不可用（暂无已建立索引的文章）"
+            else -> ""
+        }
+    }
+
+    /** 语义/补集来源提示：补集项标为关键词补集，不当成语义命中。 */
+    fun retrievalNotice(s: UiState): String {
+        val cards = s.searchCards
+        if (cards.isEmpty()) return ""
+        val complement = cards.count { it.retrieval == "keyword_complement" }
+        if (complement <= 0) return ""
+        return "含 $complement 条关键词补集结果（非语义命中）"
+    }
+
+    /** 按 mode 的候选上限：keyword 为全局 2000 条候选；semantic/hybrid 为每类候选上限（无全局 2000 截断）。 */
+    fun candidateLimit(s: UiState): Int? {
+        val p = s.payload ?: return null
+        p.candidateLimit?.let { if (it > 0) return it }
+        return if (searchMode(s) == "keyword") KEYWORD_CANDIDATE_LIMIT else null
+    }
+
+    /** 任一模式截断（或契约 total_scope 非 exact）时 total 只是下界，不能显示无限定“共 N 条”。 */
+    fun totalIsLowerBound(s: UiState): Boolean {
+        val p = s.payload ?: return false
+        val scope = normalizeTotalScope(p.totalScope)
+        val truncated = p.truncated ||
+            p.semanticCandidatesTruncated == true ||
+            p.semantic?.candidatesTruncated == true ||
+            p.semantic?.keywordTruncated == true
+        if (truncated) return true
+        if (scope == PageScopes.EXACT) return false
+        // lower_bound/candidate/未知值，以及旧服务缺失 total_scope：新客户端均不得宣称精确总数
+        return true
+    }
+
+    fun isTruncated(s: UiState): Boolean {
+        val p = s.payload ?: return false
+        return p.truncated ||
+            p.semanticCandidatesTruncated == true ||
+            p.semantic?.candidatesTruncated == true ||
+            p.semantic?.keywordTruncated == true ||
+            p.semantic?.keywordComplementTruncated == true
+    }
+
+    /** 服务端本次真正返回的条目数（每类封顶之后），优先用 count 字段，缺失时按 groups 求和。 */
+    fun serverReturnedCount(s: UiState): Int {
+        val p = s.payload ?: return 0
+        p.count?.let { return it }
+        p.returned?.let { return it }
+        return p.groups.sumOf { it.items.size }
+    }
+
     fun loadedCount(s: UiState): Int =
         if (browseCategory(s).isNotEmpty()) s.browseTotal else visibleSearchCards(s).size
 
-    fun totalPages(s: UiState): Int = maxOf(1, (loadedCount(s) + s.pageSize - 1) / s.pageSize)
+    /** 当前实际可浏览条数（本地分页只能翻这些；服务端 total/count 更大也翻不到）。 */
+    fun browsableCount(s: UiState): Int = loadedCount(s)
+
+    /** 分类浏览口径：仅显式 total_scope=exact 宣称精确；lower_bound/candidate/未知/缺失均为保守下界。 */
+    fun browseIsLowerBound(s: UiState): Boolean =
+        normalizeTotalScope(s.browseTotalScope) != PageScopes.EXACT
+
+    fun browseScopeMissing(s: UiState): Boolean = normalizeTotalScope(s.browseTotalScope) == null
+
+    /** 分类浏览总量用户文案：exact “共 N 篇”；lower_bound “至少 N 篇”；缺失 scope “至少 N 篇（总数未确认）”。 */
+    fun browseTotalText(s: UiState): String = when {
+        !browseIsLowerBound(s) -> "共 ${s.browseTotal} 篇文章"
+        browseScopeMissing(s) -> "至少 ${s.browseTotal} 篇文章（总数未确认）"
+        else -> "至少 ${s.browseTotal} 篇文章"
+    }
+
+    fun totalPages(s: UiState): Int =
+        if (browseCategory(s).isNotEmpty()) {
+            pageCountForScope(s.browseTotal, s.pageSize, s.browseTotalScope, s.browseHasMore, s.page)
+        } else {
+            maxOf(1, (loadedCount(s) + s.pageSize - 1) / s.pageSize)
+        }
 
     fun tagName(s: UiState, id: String): String =
         s.tags.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: id
@@ -735,6 +899,61 @@ class SearchViewModel(
         return count
     }
 
+    /** 列表上方主标题：按 total 是否为下界明确说「至少」。 */
+    fun headline(s: UiState): String {
+        if (s.loading) return "正在检索…"
+        if (rangeInvalid(s)) return "时间范围无效"
+        if (s.error != null) return "检索失败"
+        if (s.submitted.isNotEmpty()) {
+            val total = totalCount(s)
+            if (total == 0 && browsableCount(s) == 0) return "没有找到相关公告"
+            return if (totalIsLowerBound(s)) "至少找到 $total 条结果" else "共找到 $total 条结果"
+        }
+        val browse = browseCategory(s)
+        if (browse.isNotEmpty()) return "「${Categories.name(browse)}」${browseTotalText(s)}"
+        return ""
+    }
+
+    /** 按 mode 交代候选上限、total 下界/截断与实际可浏览条数（列表副标题）。 */
+    fun resultScopeText(s: UiState): String {
+        if (s.submitted.isEmpty() || s.payload == null || s.loading || s.error != null || rangeInvalid(s)) return ""
+        val p = s.payload
+        val mode = modeLabel(s)
+        val cap = candidateLimit(s)
+        val capText = if (cap != null) {
+            "候选上限 $cap 条（每类最多返回 $PER_CATEGORY_LIMIT 条）"
+        } else {
+            "每类候选上限 $PER_CATEGORY_LIMIT 条（无全局 $KEYWORD_CANDIDATE_LIMIT 条截断）"
+        }
+        val total = totalCount(s)
+        val lowerBound = totalIsLowerBound(s)
+        val scopeMissing = normalizeTotalScope(p.totalScope) == null
+        val totalText = when {
+            lowerBound && scopeMissing -> "服务端未声明精确总数（total=$total）"
+            lowerBound -> "服务端 total=$total 为下界"
+            else -> "服务端 total=$total"
+        }
+        val incomplete = if (lowerBound && !isTruncated(s)) "，结果可能不完整" else ""
+        val semanticCandidatesTruncated = p.semanticCandidatesTruncated == true || p.semantic?.candidatesTruncated == true
+        val keywordCandidatesTruncated = p.semantic?.keywordTruncated == true
+        val complementTruncated = p.semantic?.keywordComplementTruncated == true
+        val truncated = when {
+            !isTruncated(s) -> ""
+            searchMode(s) == "keyword" -> "，候选集已截断（结果可能不完整）"
+            semanticCandidatesTruncated -> "，语义候选已截断（部分类别仅保留前 $PER_CATEGORY_LIMIT 条）"
+            keywordCandidatesTruncated -> "，关键词候选已截断（结果可能不完整）"
+            complementTruncated -> "，关键词补集已截断（结果可能不完整）"
+            else -> "，候选已截断（部分类别仅保留前 $PER_CATEGORY_LIMIT 条）"
+        }
+        val returned = serverReturnedCount(s)
+        val browsable = browsableCount(s)
+        val extras = listOf(fallbackNotice(s), embeddingNotice(s), retrievalNotice(s))
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .let { if (it.isEmpty()) "" else " · $it" }
+        return "$mode · $capText · $totalText$incomplete$truncated · 实际可浏览 $browsable 条（服务端返回 $returned 条）$extras"
+    }
+
     fun statusText(s: UiState): String {
         if (s.loading) return "正在检索…"
         if (rangeInvalid(s)) return "时间范围无效：开始日期不能晚于结束日期，请调整后再检索"
@@ -749,34 +968,35 @@ class SearchViewModel(
                 ""
             }
             val total = totalCount(s)
-            val loaded = loadedCount(s)
-            if (total == 0) {
+            val loaded = browsableCount(s)
+            if (total == 0 && loaded == 0) {
                 return "没有找到与「${s.submitted}」相关的公告$filterPart$tagPart"
             }
+            val scope = resultScopeText(s)
             val partial = if (loaded < total) {
                 if (s.highRelevanceOnly) {
-                    "，当前已加载 $loaded 条高价值结果（分页按已加载条数计算）"
+                    "，当前可浏览 $loaded 条高价值结果（分页按可浏览条数计算）"
                 } else {
-                    "，当前展示前 $loaded 条"
+                    "，当前可浏览 $loaded 条"
                 }
             } else {
                 ""
             }
             val undatedExcluded = s.payload?.undatedExcluded ?: 0
             val undated = if (undatedExcluded > 0) "（另有 $undatedExcluded 篇无发布时间未计入）" else ""
-            val truncatedNote = if (s.payload?.truncated == true) "；候选集已打满 2000 条，结果可能不完整" else ""
             val cost = s.elapsedMs?.let { "，用时 $it 毫秒" } ?: ""
-            val resultText = if (s.highRelevanceOnly && loaded >= total) {
-                "共找到 $total 条高价值结果"
-            } else {
-                "共找到 $total 条结果"
+            val resultText = when {
+                totalIsLowerBound(s) -> "至少找到 $total 条结果"
+                s.highRelevanceOnly && loaded >= total -> "共找到 $total 条高价值结果"
+                else -> "共找到 $total 条结果"
             }
-            return "关键词「${s.submitted}」$resultText$filterPart$partial$undated$truncatedNote$tagPart$cost"
+            val scopePart = if (scope.isNotEmpty()) "；$scope" else ""
+            return "关键词「${s.submitted}」$resultText$filterPart$partial$undated$scopePart$tagPart$cost"
         }
         val browse = browseCategory(s)
         if (browse.isNotEmpty()) {
             val undated = if (s.browseUndated > 0) "（另有 ${s.browseUndated} 篇无发布时间未计入）" else ""
-            return "「${Categories.name(browse)}」共 ${s.browseTotal} 篇文章$filterPart$undated"
+            return "「${Categories.name(browse)}」${browseTotalText(s)}$filterPart$undated"
         }
         return "输入关键词开始检索，或在「分类筛选」里选择一个大类浏览全部文章。"
     }
@@ -805,6 +1025,9 @@ class SearchViewModel(
         const val SORT_PUBLISHED_ASC = "published_asc"
         /** 发布单位折叠态展示个数（其余点「展开全部」查看；已选中的始终显示） */
         const val COLLAPSED_SOURCES = 8
+        const val KEYWORD_CANDIDATE_LIMIT = 2000
+        const val PER_CATEGORY_LIMIT = 100
+        private val SEARCH_MODES = setOf("keyword", "semantic", "hybrid")
 
         val HOT_KEYWORDS = listOf(
             "项目申报",

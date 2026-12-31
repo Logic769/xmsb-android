@@ -87,3 +87,34 @@ data class ReadAllResponse(
     val updated: Int = 0,
     val unread: Int = 0,
 )
+
+/** WP9 契约 v2：收藏批量删除请求（POST /v1/me/favorites/batch-delete，1..100 个 ID）。 */
+@Serializable
+data class BatchDeleteRequest(
+    @SerialName("article_ids") val articleIds: List<String>,
+)
+
+/** 批量删除逐项结果；字段可空以兼容缺失/旧服务，禁止在缺失时猜测成功。 */
+@Serializable
+data class BatchDeleteItem(
+    @SerialName("article_id") val articleId: String = "",
+    val status: String = "",
+    val removed: Boolean? = null,
+    @SerialName("removed_count") val removedCount: Int? = null,
+    val code: String? = null,
+    val retryable: Boolean? = null,
+)
+
+/** 批量删除顶层结果：removed_count 是唯一变更计数依据；favorite_total 是事务后服务端事实。 */
+@Serializable
+data class BatchDeleteResponse(
+    @SerialName("requested_count") val requestedCount: Int? = null,
+    @SerialName("unique_count") val uniqueCount: Int? = null,
+    @SerialName("removed_count") val removedCount: Int? = null,
+    @SerialName("not_removed_count") val notRemovedCount: Int? = null,
+    @SerialName("failed_count") val failedCount: Int? = null,
+    @SerialName("favorite_total") val favoriteTotal: Int? = null,
+    @SerialName("idempotent_replay") val idempotentReplay: Boolean? = null,
+    val results: List<BatchDeleteItem>? = null,
+)
+

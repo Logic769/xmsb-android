@@ -38,13 +38,18 @@ import com.xmsb.app.BuildConfig
 import com.xmsb.app.R
 import com.xmsb.app.databinding.FragmentProfileBinding
 import com.xmsb.app.ui.admin.AdminText
+import com.xmsb.app.ui.common.UiAnnouncer
+import com.xmsb.app.ui.common.UiCopy
+import com.xmsb.app.ui.common.UiStateBinder
 import com.xmsb.app.ui.login.LoginActivity
 import com.xmsb.app.ui.admin.AdminActivity
+import com.xmsb.app.ui.job.JobsActivity
 import com.google.android.flexbox.FlexboxLayout
 import com.xmsb.app.ui.main.MainActivity
 import com.xmsb.app.ui.notification.NotificationsActivity
 import com.xmsb.app.util.dpInt
 import com.xmsb.app.util.formatDateTime
+import com.xmsb.app.util.AppMotion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +91,9 @@ class ProfileFragment : Fragment() {
     private var cacheSizeJob: Job? = null
     private var firstResume = true
     private var lastRenderedTab = -1
+    private val favAnnouncer = UiAnnouncer()
+    private val favStateAnnouncer = UiAnnouncer()
+    private val histStateAnnouncer = UiAnnouncer()
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -123,6 +131,7 @@ class ProfileFragment : Fragment() {
         b.llSoftwareNotif.setOnClickListener { openNotifications() }
         b.llSoftwareCache.setOnClickListener { confirmClearCache() }
         b.llSoftwareAbout.setOnClickListener { showAboutDialog() }
+        b.llSoftwareJobs.setOnClickListener { openJobsPage() }
         b.llSoftwareAccount.setOnClickListener {
             viewModel.selectTab(ProfileViewModel.TAB_ACCOUNT, fromParent = true)
         }
@@ -162,11 +171,15 @@ class ProfileFragment : Fragment() {
         b.btnFavRetry.setOnClickListener { viewModel.loadFavorites() }
         b.btnFavPrev.setOnClickListener {
             val s = viewModel.state.value
-            viewModel.changeFavPage(s.favPage - 1)
+            viewModel.changeFavPage((s.favPendingPage ?: s.favPage) - 1)
         }
         b.btnFavNext.setOnClickListener {
             val s = viewModel.state.value
-            viewModel.changeFavPage(s.favPage + 1)
+            viewModel.changeFavPage((s.favPendingPage ?: s.favPage) + 1)
+        }
+        b.tvFavNotice.setOnClickListener {
+            val s = viewModel.state.value
+            if (s.favRemoveFailed.isNotEmpty()) viewModel.retryFailedFavorites() else viewModel.loadFavorites()
         }
 
         // ---- 浏览历史 ----
@@ -415,6 +428,21 @@ class ProfileFragment : Fragment() {
         requireActivity().overridePendingTransition(R.anim.in_right, R.anim.out_left)
     }
 
+    @Suppress("DEPRECATION")
+    private fun openJobsPage() {
+        val user = (requireActivity().application as App).container.authRepository.currentUser()
+        if (user == null || !user.isAdminRole) {
+            Toast.makeText(requireContext(), "无权限访问作业状态", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (user.mustChangePassword) {
+            Toast.makeText(requireContext(), "请先修改初始密码", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(Intent(requireContext(), JobsActivity::class.java))
+        requireActivity().overridePendingTransition(R.anim.in_right, R.anim.out_left)
+    }
+
     // 对话框
 
     private fun confirmLogout() {
@@ -530,6 +558,7 @@ class ProfileFragment : Fragment() {
         val isAdmin = u?.isAdminRole == true
         b.tvAdminTag.visibility = if (isAdmin) View.VISIBLE else View.GONE
         b.tvAdmin.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        b.llSoftwareJobs.visibility = if (isAdmin) View.VISIBLE else View.GONE
         // 管理员时右上胶囊占位，给昵称/胶囊行让出右侧空间（对应 IT之家 FlexboxLayout marginEnd 78dp）；
         // 胶囊宽度按实际测量值 + 8dp 计算，字体放大时也不会侵入昵称行。
         val lp = b.llUserInfo.layoutParams as RelativeLayout.LayoutParams
@@ -574,7 +603,7 @@ class ProfileFragment : Fragment() {
         b.svAccount.visibility = if (state.panelOpen && state.tab == ProfileViewModel.TAB_ACCOUNT) View.VISIBLE else View.GONE
 
         // 快捷入口切 tab 动效（对齐 IT之家「我的」页）：面板 alpha_in_slide（0.6→1，350ms），选中图标回弹
-        if (state.panelOpen && lastRenderedTab != state.tab) {
+        if (state.panelOpen && lastRenderedTab != state.tab && AppMotion.animationsEnabled(requireContext())) {
             val changed = lastRenderedTab >= 0
             if (changed) {
                 val panel = when (state.tab) {
@@ -616,54 +645,107 @@ class ProfileFragment : Fragment() {
 
     private fun renderFavorites(state: ProfileViewModel.UiState) {
         val b = _binding ?: return
-        favAdapter.submit(state.favItems, state.favSelected)
+        favAdapter.submit(
+            state.favItems,
+            state.favSelected,
+            state.favRemoving,
+            state.favRemoveFailed.keys,
+        )
 
         val ids = state.favItems.map { it.articleId }
         val allSelected = ids.isNotEmpty() && state.favSelected.containsAll(ids)
         b.cbSelectAll.isChecked = allSelected
-        b.cbSelectAll.isEnabled = ids.isNotEmpty() && !state.favBusy
+        b.cbSelectAll.isEnabled = ids.isNotEmpty() && state.favRemoving.isEmpty()
         b.cbSelectAll.alpha = if (ids.isNotEmpty()) 1f else 0.4f
 
         val selectedCount = state.favSelected.count { it in ids }
+        b.cbSelectAll.contentDescription = "全选本页收藏，已选 ${selectedCount} 条，共 ${ids.size} 条"
         b.tvFavBatch.isEnabled = selectedCount > 0 && !state.favBusy
         b.tvFavBatch.alpha = if (selectedCount > 0 && !state.favBusy) 1f else 0.4f
         b.tvFavBatch.text = if (state.favBusy) "处理中…" else "批量取消收藏" + if (selectedCount > 0) "（$selectedCount）" else ""
+
+        // 保留旧列表时明确标「旧页数据」/失败项可重试；加载 pending page 时只提示不改显示页
+        val notice = when {
+            state.favRemoveFailed.isNotEmpty() -> {
+                val n = state.favRemoveFailed.size
+                "有 $n 条取消失败，点击重试" + if (state.favStale) "（当前显示旧页数据）" else ""
+            }
+            state.favRemoveInvalid.isNotEmpty() -> {
+                val n = state.favRemoveInvalid.size
+                val detail = state.favRemoveInvalid.entries.take(3)
+                    .joinToString("；") { "${it.key}：${it.value}" }
+                val more = if (n > 3) " 等" else ""
+                "有 $n 项无效或未变更（$detail$more）"
+            }
+            state.favStale -> {
+                val err = state.favError?.takeIf { it.isNotBlank() } ?: "更新失败"
+                "${UiCopy.staleText(state.favUpdatedAt, "$err，当前显示第 ${state.favPage} 页")}，点击重试"
+            }
+            state.favLoading && state.favItems.isNotEmpty() -> {
+                val target = state.favPendingPage ?: state.favPage
+                if (state.favPendingPage != null) "正在加载第 $target 页…" else "正在刷新第 $target 页…"
+            }
+            else -> ""
+        }
+        b.tvFavNotice.text = notice
+        b.tvFavNotice.visibility = if (notice.isEmpty()) View.GONE else View.VISIBLE
+        if (notice.isNotEmpty() && favAnnouncer.shouldAnnounce(notice)) {
+            b.tvFavNotice.announceForAccessibility(notice)
+        }
 
         val empty = state.favItems.isEmpty()
         b.llFavState.visibility = if (empty) View.VISIBLE else View.GONE
         b.rvFavorites.visibility = if (empty) View.GONE else View.VISIBLE
         if (empty) {
-            when {
-                state.favLoading -> {
-                    b.tvFavStateTitle.text = "加载中…"
-                    b.tvFavStateDesc.text = ""
-                    b.tvFavStateDesc.visibility = View.GONE
-                    b.btnFavRetry.visibility = View.GONE
-                }
-                state.favError != null -> {
-                    b.tvFavStateTitle.text = "加载收藏失败"
-                    b.tvFavStateDesc.text = state.favError
-                    b.tvFavStateDesc.visibility = View.VISIBLE
-                    b.btnFavRetry.visibility = View.VISIBLE
-                }
-                else -> {
-                    b.tvFavStateTitle.text = "还没有收藏任何公告"
-                    b.tvFavStateDesc.text = "在公告详情页点「收藏」即可加入这里。"
-                    b.tvFavStateDesc.visibility = View.VISIBLE
-                    b.btnFavRetry.visibility = View.GONE
-                }
+            val presentation = when {
+                state.favLoading -> UiCopy.present(true, false, null)
+                state.favError != null -> UiCopy.present(
+                    loading = false,
+                    hasContent = false,
+                    error = null,
+                    errorMessage = state.favError,
+                    errorPhase = state.favErrorPhase,
+                )
+                else -> UiCopy.present(
+                    loading = false,
+                    hasContent = false,
+                    error = null,
+                    emptyTitle = "还没有收藏任何公告",
+                    emptyDescription = "在公告详情页点「收藏」即可加入这里。",
+                )
             }
+            UiStateBinder.bind(
+                b.tvFavStateTitle,
+                b.tvFavStateDesc,
+                b.btnFavRetry,
+                presentation,
+                announcer = favStateAnnouncer,
+            )
         }
 
         b.llFavPager.visibility = if (state.favTotal > 0) View.VISIBLE else View.GONE
         if (state.favTotal > 0) {
-            val pages = ProfileViewModel.totalPages(state.favTotal, state.favPageSize)
-            b.tvFavPageInfo.text = "第 ${state.favPage} / $pages 页 · 共 ${state.favTotal} 条"
-            b.btnFavPrev.isEnabled = state.favPage > 1
-            b.btnFavPrev.alpha = if (state.favPage > 1) 1f else 0.4f
-            b.btnFavNext.isEnabled = state.favPage < pages
-            b.btnFavNext.alpha = if (state.favPage < pages) 1f else 0.4f
-            renderPageSizeChips(b.flFavPageSize, state.favPageSize) { size -> viewModel.changeFavPageSize(size) }
+            val pages = viewModel.pageCountFor(
+                state.favTotal, state.favPageSize, state.favTotalScope, state.favHasMore, state.favPage,
+            )
+            val totalText = viewModel.totalLabelText(state.favTotal, state.favTotalScope)
+            val pending = state.favPendingPage != null
+            b.tvFavPageInfo.text = if (pending) {
+                val target = state.favPendingPage
+                val tail = if (state.favLoading) "正在加载第 $target 页" else "第 $target 页未成功，可点击重试"
+                "第 ${state.favPage} / $pages 页 · $totalText（$tail）"
+            } else {
+                "第 ${state.favPage} / $pages 页 · $totalText"
+            }
+            val canPrev = state.favPage > 1 && !pending && !state.favLoading
+            val canNext = state.favPage < pages && !pending && !state.favLoading
+            b.btnFavPrev.isEnabled = canPrev
+            b.btnFavPrev.alpha = if (canPrev) 1f else 0.4f
+            b.btnFavNext.isEnabled = canNext
+            b.btnFavNext.alpha = if (canNext) 1f else 0.4f
+            renderPageSizeChips(b.flFavPageSize, state.favPendingPageSize ?: state.favPageSize) { size ->
+                viewModel.changeFavPageSize(size)
+            }
         }
     }
 
@@ -671,7 +753,7 @@ class ProfileFragment : Fragment() {
         val b = _binding ?: return
         histAdapter.submit(state.histItems)
 
-        b.tvHistHint.text = "最近浏览 ${state.histTotal} 条（按时间倒序）"
+        b.tvHistHint.text = viewModel.historyHeaderText(state.histTotal, state.histTotalScope)
         b.tvClearHistory.visibility = if (state.histItems.isNotEmpty()) View.VISIBLE else View.GONE
         b.tvClearHistory.isEnabled = !state.histBusy
         b.tvClearHistory.alpha = if (state.histBusy) 0.5f else 1f
@@ -681,32 +763,39 @@ class ProfileFragment : Fragment() {
         b.llHistState.visibility = if (empty) View.VISIBLE else View.GONE
         b.rvHistory.visibility = if (empty) View.GONE else View.VISIBLE
         if (empty) {
-            when {
-                state.histLoading -> {
-                    b.tvHistStateTitle.text = "加载中…"
-                    b.tvHistStateDesc.text = ""
-                    b.tvHistStateDesc.visibility = View.GONE
-                    b.btnHistRetry.visibility = View.GONE
-                }
-                state.histError != null -> {
-                    b.tvHistStateTitle.text = "加载历史失败"
-                    b.tvHistStateDesc.text = state.histError
-                    b.tvHistStateDesc.visibility = View.VISIBLE
-                    b.btnHistRetry.visibility = View.VISIBLE
-                }
-                else -> {
-                    b.tvHistStateTitle.text = "还没有浏览记录"
-                    b.tvHistStateDesc.text = "浏览过的公告会自动记录在这里。"
-                    b.tvHistStateDesc.visibility = View.VISIBLE
-                    b.btnHistRetry.visibility = View.GONE
-                }
+            val presentation = when {
+                state.histLoading -> UiCopy.present(true, false, null)
+                state.histError != null -> UiCopy.present(
+                    loading = false,
+                    hasContent = false,
+                    error = null,
+                    errorMessage = state.histError,
+                    errorPhase = state.histErrorPhase,
+                )
+                else -> UiCopy.present(
+                    loading = false,
+                    hasContent = false,
+                    error = null,
+                    emptyTitle = "还没有浏览记录",
+                    emptyDescription = "浏览过的公告会自动记录在这里。",
+                )
             }
+            UiStateBinder.bind(
+                b.tvHistStateTitle,
+                b.tvHistStateDesc,
+                b.btnHistRetry,
+                presentation,
+                announcer = histStateAnnouncer,
+            )
         }
 
         b.llHistPager.visibility = if (state.histTotal > 0) View.VISIBLE else View.GONE
         if (state.histTotal > 0) {
-            val pages = ProfileViewModel.totalPages(state.histTotal, state.histPageSize)
-            b.tvHistPageInfo.text = "第 ${state.histPage} / $pages 页 · 共 ${state.histTotal} 条"
+            val pages = viewModel.pageCountFor(
+                state.histTotal, state.histPageSize, state.histTotalScope, state.histHasMore, state.histPage,
+            )
+            val totalText = viewModel.totalLabelText(state.histTotal, state.histTotalScope)
+            b.tvHistPageInfo.text = "第 ${state.histPage} / $pages 页 · $totalText"
             b.btnHistPrev.isEnabled = state.histPage > 1
             b.btnHistPrev.alpha = if (state.histPage > 1) 1f else 0.4f
             b.btnHistNext.isEnabled = state.histPage < pages
