@@ -6,13 +6,13 @@
 
 一个 PR 只有在以下条件**全部**满足后才允许合并：
 
-1. GitHub Actions `Android CI` 工作流全部 job 成功：`build`、`instrumentation` 与 `rc-release`（见下节；fork PR 的 `rc-release` 按设计仅构建并上传 artifact，跳过 Release 发布）。
+1. GitHub Actions `Android CI` 工作流全部 job 成功：`build`、`instrumentation` 与 `rc-release`（见下节；PR 路径全部只读，`rc-release` 仅构建并上传诊断 artifact，不签名、不发布 Release；same-repo 与 fork-equivalent PR 一致）。
 2. CodeRabbit 审查通过，且所有审查意见（review comments / review threads）已解决。未解决的评论不得合并；确认为误报的评论也应在 PR 中说明并标记解决。
 
 其他约束：
 
-- 触发条件：`push`、`pull_request`、`workflow_dispatch`；fork PR 同样运行，不需要仓库 secrets。
-- `build` 与 `instrumentation` job 只构建**未签名** Release APK；`rc-release` 默认产出 debug 可安装诊断包 + unsigned Release 诊断包，仅当四项 `XMSB_RELEASE_*` secrets 齐全且为同仓 PR 时才解码 keystore、构建并校验签名 Release（签名材料只存在于 runner 临时目录与 secrets，不得进入仓库或日志）。
+- 触发条件：`push`、`pull_request`、`workflow_dispatch`；`push`/`pull_request` 分支白名单为 `main`、`ci/android-gate`、`repair/android-20270102-014149`、`fix/android-ci-20270102-014149`；fork PR 同样只运行只读诊断路径，不需要仓库 secrets。
+- `build` 与 `instrumentation` job 只构建**未签名** Release APK；`rc-release` 仅产出 debug 可安装诊断包 + unsigned Release 诊断包，所有 PR 路径均为 `contents: read`、`persist-credentials: false`，不引用任何签名 secrets、不解码 keystore、不传签名参数、不创建/更新 GitHub Release。正式签名只属于受保护可信 ref/Environment 的独立流程，本轮不创建假签名流程。
 - CI 与本地 instrumentation 测试只连接合成 mock，不访问生产环境，也不发起真实 LLM/付费调用。
 - 无失败重试例外：功能测试失败、XML 校验失败或 logcat 出现应用崩溃/ANR 时 job 直接失败，必须修复后重新运行。
 
@@ -24,7 +24,7 @@
 | --- | --- | --- | --- | --- |
 | `build` | `ubuntu-latest` | 30 分钟 | JDK 21 + Android SDK（platform 36、build-tools 34.0.0/35.0.0）；运行 `:app:testDebugUnitTest`、`:app:compileDebugAndroidTestKotlin`、`:app:lintRelease`、`:app:assembleRelease` | 成功：`app-release-unsigned`（未签名 Release APK）；失败：`android-failure-reports`（JUnit 报告、lint HTML/TXT） |
 | `instrumentation` | `ubuntu-latest` | 60 分钟 | JDK 21 + Android SDK（platform 35/36、build-tools 34/35、platform-tools、emulator、`system-images;android-35;google_apis;x86_64`）；创建 `xmsb-api35` AVD；启动 headless API 35 x86_64 模拟器（`-no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect`，关闭系统动画）；启动合成 mock；执行 connected 测试并校验结果/logcat | `android-instrumentation-results`（`if: always()`）：instrumentation JUnit XML、HTML 报告、Gradle 日志、logcat、mock-server 日志与状态、emulator 日志 |
-| `rc-release` | `ubuntu-latest` | 45 分钟 | 仅 `pull_request` 事件：检出 PR head commit，编译 debug APK 与 Release APK（配置 secrets 时构建正式签名 Release 并 apksigner 校验，未配置时产出 debug 签名诊断 APK + unsigned Release 诊断包）；生成 `SHA256SUMS` 与 `apk-verification.json`；同仓 PR 自动创建/更新 GitHub Pre-release，fork PR 仅上传 artifact 并说明 | 同仓 PR：GitHub Pre-release 资产（APK、`mapping.txt`、`SHA256SUMS`、`apk-verification.json`）；所有 PR：workflow artifact `android-rc-<tag>`（另含 `RELEASE_NOTES.md`、`rc-build.log`） |
+| `rc-release` | `ubuntu-latest` | 45 分钟 | 仅 `pull_request` 事件：检出 PR head commit，编译 debug APK 与 unsigned Release APK（`unsigned-diagnostic`；不读取签名 secrets、无 keystore、无签名参数、无 Release 发布）；经 `redact_rc_log.py` 实时脱敏并生成 `SHA256SUMS`；只读且 same-repo/fork-equivalent 一致 | workflow artifact `android-rc-<tag>`（`if: always()`，白名单：debug APK、unsigned Release APK、`mapping.txt`、`SHA256SUMS`、脱敏日志 `rc-build.log`）；无 GitHub Release |
 
 ### instrumentation 门禁步骤
 
@@ -50,67 +50,35 @@
 
 第三方 action `android-actions/setup-android` 固定到完整 commit SHA `9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407`（v3 标签提交）；其余 GitHub 官方 action（`actions/checkout`、`actions/setup-java`、`actions/upload-artifact`）使用官方主版本标签。若升级第三方 action，必须同步更新完整 SHA 与注释。
 
-## 3. PR 自动 RC 发布
+## 3. PR 诊断构建与只读工件
 
-工作流在 `pull_request` 的 `opened` / `synchronize` / `reopened` 事件上运行 `rc-release` job（`push` / `workflow_dispatch` 不发布 RC）。检出并构建的是 **PR head commit**（`github.event.pull_request.head.sha`），不是 merge commit。
+工作流在 `pull_request` 的 `opened` / `synchronize` / `reopened` 事件上运行 `rc-release` job（`push` / `workflow_dispatch` 不运行此 job）。检出并构建的是 **PR head commit**（`github.event.pull_request.head.sha`），不是 merge commit。
 
-### 3.1 RC 标识与幂等更新
+### 3.1 权限与事件边界
 
-- tag：`android-rc-pr<PR 号>-<head commit 前 7 位>`，例如 `android-rc-pr123-5391408`；Release 标题为 `Android RC PR #123 (5391408)`，类型为 **Pre-release**。
-- 每个 PR head commit 对应唯一 tag；新提交会产生新 tag，旧 pre-release 保留为历史。
-- 同一 commit 重复运行（rerun、重复事件）：若 release 已存在则 `gh release edit --prerelease` 更新标题/说明，并用 `gh release upload --clobber` 覆盖资产；不存在则 `gh release create --target <head sha> --prerelease`。因此重复运行是幂等的。
-- 权限：workflow 顶层 `permissions: contents: read`，仅 `rc-release` job 声明 `permissions: contents: write`；使用 `github.token` 与 runner 预装的 `gh` CLI。
-- RC pre-release 是测试工件，不代表合并就绪；合并仍要求全部 CI jobs 成功 + CodeRabbit 审查通过/意见解决。
+- 顶层与每个 job 均显式声明 `permissions: contents: read`；PR 路径没有任何 `contents: write` 覆盖，也不使用 `pull_request_target`。
+- 所有检出步骤（`checkout`）设置 `persist-credentials: false`，不把仓库令牌写入 git 配置。
+- `rc-release` 只读取 PR 元数据与构建输入，不引用 `secrets.*`、`github.token` 或 `GH_TOKEN`，不执行 `gh release create/edit/upload`。
+- 触发白名单：`push` 与 `pull_request` 的 `branches` 均为 `main`、`ci/android-gate`、`repair/android-20270102-014149`、`fix/android-ci-20270102-014149`；`pull_request` 类型为 `opened`/`synchronize`/`reopened`；保留 `workflow_dispatch`。
+- 同仓 PR 与 fork-equivalent PR 走完全相同的只读诊断路径：`head.repo`/`base.repo` 不参与权限或签名分支，两者都拿不到签名凭证、不能创建 Release。
 
-### 3.2 签名模式与仓库 secrets
+### 3.2 诊断构建与产物白名单
 
-可选配置以下 4 个仓库 secrets（必须四项同时配置；部分配置会让 job 在构建前明确失败并列出缺失名称，不打印值）：
+- `rc-release` 固定为 `unsigned-diagnostic`：构建 `app-debug.apk` 与 `app-release-unsigned.apk`，复制为 `xmsb-android-debug-<tag>.apk` 与 `xmsb-android-release-unsigned-<tag>.apk`。只有 debug APK 可安装；unsigned Release 仅作诊断，不是正式签名发布包。
+- 构建输出统一经 `tools/redact_rc_log.py` 实时流式脱敏并写入 `rc-build.log`，同时检查 Gradle producer 与脱敏 reader 双方退出码；reader 异常非零退出且不回显缓冲区或 secret。
+- `tools/write_rc_verification.py --mode unsigned-diagnostic` 仅用于校验诊断 APK 并生成 `SHA256SUMS`（`sha256sum -c` 兼容格式）。
+- workflow artifact `android-rc-<tag>`（`if: always()`）上传白名单仅包括：debug APK、unsigned Release APK、`mapping.txt`、`SHA256SUMS`、脱敏日志 `rc-build.log`。不上传 `RELEASE_NOTES.md`、`apk-verification.json` 或整个 `dist/` 目录。
+- PR 诊断构建不创建/更新 GitHub Pre-release；本地 RC 交付不依赖 GitHub Release。
 
-| Secret | 对应 Gradle 属性 | 说明 |
-| --- | --- | --- |
-| `XMSB_RELEASE_STORE_BASE64` | `xmsb.releaseStoreFile` | Base64 编码的 Release keystore（JKS/PKCS12），job 内解码到 `$RUNNER_TEMP/xmsb-release.keystore`（chmod 600） |
-| `XMSB_RELEASE_STORE_PASSWORD` | `xmsb.releaseStorePassword` | keystore 密码 |
-| `XMSB_RELEASE_KEY_ALIAS` | `xmsb.releaseKeyAlias` | 签名 key alias |
-| `XMSB_RELEASE_KEY_PASSWORD` | `xmsb.releaseKeyPassword` | key 密码 |
+### 3.3 正式签名边界
 
-- **四项都配置（`signed-release`）**：先拒绝含 CR/LF 的 secret（无法安全脱敏），再用 `keytool -list` 校验 keystore 口令与 key alias，通过 Gradle `-Pxmsb.release*` 命令行参数传入四项属性（不写入 `gradle.properties`，也不写入仓库/日志），构建 signed `app-release.apk`，复制为 `xmsb-android-release-signed-<tag>.apk`，并运行 `apksigner verify --verbose --print-certs`；校验失败则 job 失败。job 末尾仅清理 `$RUNNER_TEMP` 下的临时 keystore 文件。
-- **四项都未配置（`unsigned-diagnostic`，默认 / fork PR）**：构建 `app-debug.apk` 与 `app-release-unsigned.apk`，复制为 `xmsb-android-debug-<tag>.apk` 与 `xmsb-android-release-unsigned-<tag>.apk`。只有 debug APK 可安装；unsigned Release 经 apksigner 校验按预期失败，仅作诊断。Release notes、`apk-verification.json`（`official_signed_release: false`）和文件名都明确标注“非正式签名 RC”，不得宣称为正式签名发布包。
-- 工作流不会主动打印 secret 值；`rc-build.log` 与终端输出经 `tools/redact_rc_log.py` 分块增量脱敏（保留尾部缓冲以匹配跨块/跨行 secret），将所有已配置的 secret 值替换为 `***` 并立即 flush（GitHub Actions 同时对 job 日志中的 secrets 自动掩码）；构建前先用 `keytool -list` 校验 keystore 口令与 key alias，失败时不打印口令/alias。`apk-verification.json` 只包含公开的证书 DN/指纹、apksigner 结果与产物哈希。
+- 正式签名不得进入 PR 工作流。它必须属于受保护可信 ref / GitHub Environment 的独立流程，使用与该流程隔离的受控凭证，并校验既有正式证书指纹。
+- 本轮没有正式签名资料，不创建假的签名流程或替代 keystore；`tools/write_rc_verification.py` 保留的 `signed-release` 能力仅用于本地/可信环境的离线元数据校验，PR job 一律 `unsigned-diagnostic`。
+- 日志脱敏（`tools/redact_rc_log.py`）不能替代权限边界；PR 路径的安全保证来自只读权限、无凭证引用与无 Release 写操作。
 
-配置示例（不提交值）：
+### 3.4 策略测试
 
-```bash
-gh secret set XMSB_RELEASE_STORE_BASE64 < release-keystore.b64
-gh secret set XMSB_RELEASE_STORE_PASSWORD
-gh secret set XMSB_RELEASE_KEY_ALIAS
-gh secret set XMSB_RELEASE_KEY_PASSWORD
-```
-
-Base64 生成：Linux `base64 -w0 release.keystore > release-keystore.b64`；macOS `base64 -i release.keystore | tr -d '\n'`；PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('release.keystore'))`。
-
-### 3.3 RC 产物
-
-- Release assets（仅同仓 PR）与 workflow artifact `android-rc-<tag>`（所有 PR，`if: always()`）：
-  - `xmsb-android-debug-<tag>.apk`：debug 签名、可安装诊断包（始终提供）；
-  - signed 模式：`xmsb-android-release-signed-<tag>.apk`（apksigner 校验通过）；
-  - unsigned 模式：`xmsb-android-release-unsigned-<tag>.apk`（未签名、不可安装）；
-  - `mapping.txt`：Release R8 mapping；
-  - `SHA256SUMS`：APK 与 `mapping.txt` 的 SHA-256（`sha256sum -c` 兼容格式）；
-  - `apk-verification.json`：schema v1，含 `release_kind`、`official_signed_release`、RC tag/PR/head SHA/run 链接、每个 APK 的 role/sha256/size/apksigner 退出码与校验结果、证书 DN 与 SHA-256 指纹、mapping 哈希、checksums 覆盖清单。
-- workflow artifact 额外包含 `RELEASE_NOTES.md` 与 `rc-build.log`（失败诊断）；Release assets 只上传 `dist/*`。
-- 元数据与校验由 `tools/write_rc_verification.py` 调用真实 `$ANDROID_HOME/build-tools/*/apksigner` 生成。
-
-### 3.4 Fork PR
-
-- fork PR 拿不到仓库 secrets，且 `GITHUB_TOKEN` 为只读，无法创建 Release。`rc-release` 仍会构建 debug + unsigned Release APK、生成校验元数据并上传 `android-rc-<tag>` artifact；发布步骤跳过，job summary 与日志明确说明原因。
-- 同仓 PR 才会创建/更新 GitHub Pre-release。
-
-### 3.5 让首个 PR 真实发布一次 RC（lead）
-
-1. 若需要正式签名 RC：由仓库管理员用上面的 `gh secret set` 配置 4 个 secrets（可选；不配置则发布 unsigned 诊断 RC，仅 debug APK 可安装）。
-2. 创建**同仓** PR（`head.repo == base.repo`，不要用 fork），base 为 `main`。PR opened 或后续 push（synchronize）/reopen 会自动触发 `rc-release`。
-3. 在 Actions 运行页查看 `PR RC build & prerelease` job：`Verify APKs and generate RC metadata` 与 `Publish or update GitHub Pre-release` 日志；job summary 与仓库 Releases 页面会出现 `android-rc-pr<PR>-<shortsha>` pre-release 链接与资产。
-4. 若同仓 PR 发布步骤因权限/策略失败：查看 job 日志中的 `gh` 报错；确认 job 拥有 `contents: write` 后重跑该 job（幂等）。
+`tools/tests/test_ci_privilege_policy.py` 使用 PyYAML 逐 job 解析 workflow，验证只读权限、触发事件与分支白名单、`persist-credentials: false`、无签名凭证/keystore/签名参数/Release 命令、same-repo 与 fork-equivalent 路径一致，以及诊断 artifact 白名单。仅模糊字符串检查不能替代该结构化校验。CI 的 `build` job 在缺少 PyYAML 时才安装锁定版本 `PyYAML==6.0.3`。
 
 ## 4. 本地复现
 
@@ -167,14 +135,16 @@ echo "verify exit: $?"
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintRelease :app:assembleRelease --no-daemon
 
 # 工具语法与单测
-python3 -m py_compile tools/android_mock_server.py tools/verify_android_test_results.py tools/write_rc_verification.py
-python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
+python3 -m py_compile tools/android_mock_server.py tools/verify_android_test_results.py tools/write_rc_verification.py tools/redact_rc_log.py
+PYTHONUTF8=1 python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
 
-# workflow YAML 可解析
+# workflow YAML 可解析 + 权限策略结构化校验
 python3 -c "import yaml; yaml.safe_load(open('.github/workflows/android-ci.yml', encoding='utf-8'))"
+PYTHONUTF8=1 python3 -m unittest tools.tests.test_ci_privilege_policy -v
+# Windows PowerShell 先执行 $env:PYTHONUTF8='1'
 ```
 
-### 本地验证 RC 构建与元数据（可选）
+### 本地验证 RC 构建与元数据（可选，仅本地/可信离线环境）
 
 ```bash
 # unsigned 诊断路径
@@ -189,7 +159,7 @@ python3 tools/write_rc_verification.py --dist-dir dist-unsigned \
   --mode unsigned-diagnostic --tag "$TAG" --head-sha local \
   --repository local/local --apksigner "$APKSIGNER"
 
-# signed 路径（本地临时 keystore，不要把 keystore/密码提交到仓库）
+# signed 路径（仅本地/可信离线环境验证；PR workflow 不读取签名资料，也不运行此路径；不要把 keystore/密码提交到仓库）
 keytool -genkeypair -keystore /tmp/local-release.keystore -storepass "${LOCAL_STORE_PW}" \
   -keypass "${LOCAL_STORE_PW}" -alias local -keyalg RSA -keysize 2048 -validity 3650 \
   -dname 'CN=Local RC Test'
@@ -254,7 +224,7 @@ python3 tools/write_rc_verification.py --dist-dir dist-signed \
 - 页面类：我的收藏/浏览历史面板的 Espresso 端到端（含批量取消、分页、清空历史；JVM 有 ViewModel 级测试）、待办页、修改密码、关于/清除缓存、管理台站点/用户写入与操作日志、管理员文章清单之外的详情交互。
 - 视觉/无障碍：深色模式、1.5× 大字号、TalkBack、多语言/多分辨率截图回归未做自动化；`UiAccessibilityStaticTest` 只做静态属性断言。
 - 设备矩阵：CI 只跑 API 35 `google_apis` x86_64 模拟器；未覆盖真机、其他 API level、ARM、平板/折叠屏、低内存/慢设备。
-- 发布链路：Release 正式签名、签名 APK 安装/升级、R8 产物运行验证、HTTPS-only 网络策略的真机验证均不在 CI（`build` 仅验证 unsigned Release 能编译）。
+- 发布链路：正式签名属于受保护可信 ref/Environment 的独立流程，当前 PR workflow 只产出 unsigned-diagnostic 诊断包；签名 APK 安装/升级、R8 产物运行验证、HTTPS-only 网络策略的真机验证均不在 CI（`build` 仅验证 unsigned Release 能编译）。
 - 后端兼容：instrumentation 只验证合成 mock 契约；真实后端联调由后端测试/独立环境负责。
 - 代码审查：CodeRabbit 是 PR 流程门禁，不是 GitHub Actions job；合并前需人工确认 review 状态与未解决评论数为 0。
 
@@ -264,7 +234,7 @@ python3 tools/write_rc_verification.py --dist-dir dist-signed \
   - `app/build/outputs/androidTest-results/`（含 JUnit XML 与逐用例设备日志）；
   - `app/build/reports/androidTests/`（HTML 报告）；
   - `instrumentation-gradle.log`、`logcat-connected.txt`、`mock-server.log`、`mock-server-state.json`、`emulator.log`。
-- `android-rc-<tag>`（`if: always()`）：RC APK、`mapping.txt`、`SHA256SUMS`、`apk-verification.json`、`RELEASE_NOTES.md`、`rc-build.log`；同仓 PR 同时发布 GitHub Pre-release（tag `android-rc-pr<N>-<shortsha>`）。
+- `android-rc-<tag>`（`if: always()`，只读 PR 诊断）：仅上传 `dist/xmsb-android-debug-*.apk`、`dist/xmsb-android-release-unsigned-*.apk`、`dist/mapping.txt`、`dist/SHA256SUMS` 与脱敏日志 `rc-build.log`；不创建 GitHub Release。
 - `build` 成功产物：`app-release-unsigned`；失败产物：`android-failure-reports`。
 - 常见失败定位：
   - `verify_android_test_results.py` 报“no JUnit XML files found”：Gradle 在测试执行前失败（查看 `instrumentation-gradle.log`），或结果目录不在 `app/build/outputs/androidTest-results/connected/debug`。
@@ -273,7 +243,6 @@ python3 tools/write_rc_verification.py --dist-dir dist-signed \
   - logcat 命中 `FATAL EXCEPTION` 或 `ANR in com.xmsb.app`：查看 `logcat-connected.txt` 与 instrumentation 逐用例日志。
   - 模拟器未就绪/超时：检查 job 日志中的 `/dev/kvm`、`emulator.log` 与 `adb devices -l`；本机多设备时设置 `ANDROID_SERIAL`。
   - mock 未就绪：检查 `mock-server.log` 与端口占用；容器/宿主机需允许绑定 `127.0.0.1:18080`，设备侧需 `adb reverse tcp:18080 tcp:18080`。
-  - `rc-release` 报 signing secrets incomplete：检查 4 个 `XMSB_RELEASE_*` secrets 是否齐全（日志只列名称）；补齐后重跑。
-  - `rc-release` 报 apksigner 校验失败：检查 keystore base64 是否完整、store/key 密码与 alias 是否匹配；修正 secrets 后重跑。
-  - 同仓 PR 未创建 Release：检查 `Publish or update GitHub Pre-release` 日志与 job 的 `contents: write` 权限；fork PR 按设计跳过发布，仅提供 artifact。
-  - 同一 commit 重复运行：release 通过 `gh release edit` + `gh release upload --clobber` 幂等更新，不会产生重复 tag。
+  - `rc-release` 报诊断 APK/apksigner 校验失败：确认 unsigned Release 未被意外签名、debug APK 可被 apksigner 校验，并检查 `$ANDROID_HOME/build-tools` 下 apksigner 是否存在。
+  - `rc-release` 报 `redact_rc_log: downstream closed` 或 producer/reader 退出码非零：查看 `rc-build.log` 与 Gradle 输出，确认脱敏 reader 没有被下游关闭或编码异常中断。
+  - 想确认权限/签名/Release 隔离：运行 `tools/tests/test_ci_privilege_policy.py`；正式签名问题不属于 PR workflow 排障范围。
