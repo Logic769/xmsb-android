@@ -15,7 +15,7 @@ def main() -> int:
     secrets = [os.environ.get(name, '') for name in sys.argv[2:]]
     # Replace longer values first so a short alias cannot partially mask a longer password.
     secrets = sorted({value for value in secrets if value}, key=len, reverse=True)
-    with out_path.open('w', encoding='utf-8', errors='replace') as fh:
+    with out_path.open('w', encoding='utf-8', errors='replace', newline='') as fh:
         for line in sys.stdin:
             redacted = line
             for value in secrets:

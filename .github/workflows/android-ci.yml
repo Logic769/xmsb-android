@@ -35,6 +35,8 @@ jobs:
           sdkmanager "platforms;android-36" "build-tools;34.0.0" "build-tools;35.0.0"
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
+      - name: Tooling unit tests
+        run: python3 -m unittest discover -s tools/tests -p 'test_*.py'
       - name: JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
       - name: Compile instrumentation tests
