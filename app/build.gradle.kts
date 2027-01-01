@@ -34,8 +34,8 @@ android {
         applicationId = "com.xmsb.app"
         minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 4000001
+        versionName = "4.0.0-rc.1"
 
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
