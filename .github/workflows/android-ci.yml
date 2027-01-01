@@ -100,6 +100,16 @@ jobs:
             --package "system-images;android-35;google_apis;x86_64" \
             --device "pixel_5"
           avdmanager list avd
+          # avdmanager 可能写入 $HOME/.config/.android/avd（XDG/ANDROID_USER_HOME），
+          # emulator 默认只查 $ANDROID_AVD_HOME / $HOME/.android/avd；显式导出真实 AVD home。
+          AVD_PATH="$(avdmanager list avd | awk '/Path:/{print $2; exit}')"
+          if [ -z "$AVD_PATH" ] || [ ! -d "$AVD_PATH" ]; then
+            echo "::error::AVD path not found after creation"
+            exit 1
+          fi
+          AVD_HOME="$(dirname "$AVD_PATH")"
+          echo "ANDROID_AVD_HOME=$AVD_HOME" >> "$GITHUB_ENV"
+          echo "AVD created at $AVD_PATH (ANDROID_AVD_HOME=$AVD_HOME)"
       - name: Start headless API 35 emulator
         run: |
           set -euo pipefail
@@ -112,7 +122,7 @@ jobs:
             -gpu swiftshader_indirect -camera-back none -camera-front none \
             -memory 2048 -cores 2 > emulator.log 2>&1 &
           echo $! > emulator.pid
-          timeout 120 adb wait-for-device
+          timeout 240 adb wait-for-device
           booted=""
           for i in $(seq 1 210); do
             booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
