@@ -60,6 +60,8 @@ class AdminAccessStateTest {
             val vm = AdminUsersViewModel(AdminRepository(api, json), selfUserId = 1, scopeProvider = { scope })
             val events = Collections.synchronizedList(mutableListOf<AdminUsersEvent>())
             val collectJob = scope.launch { vm.events.collect { events += it } }
+            vm.refresh()
+            awaitUntil { !vm.state.value.loading && vm.state.value.error == null && !vm.state.value.stale }
             val form = AdminUserForm(
                 username = "bob",
                 displayName = "Bob",

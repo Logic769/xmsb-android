@@ -34,8 +34,8 @@ android {
         applicationId = "com.xmsb.app"
         minSdk = 21
         targetSdk = 35
-        versionCode = 4000001
-        versionName = "4.0.0-rc.1"
+        versionCode = 4000002
+        versionName = "4.0.0-rc.2"
 
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -81,6 +81,7 @@ android {
 
     testOptions {
         animationsDisabled = true
+        unitTests.isIncludeAndroidResources = true
     }
 
     packaging {
@@ -125,6 +126,7 @@ dependencies {
     implementation(libs.androidx.viewpager)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

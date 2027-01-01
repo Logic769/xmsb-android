@@ -36,7 +36,7 @@ androidapp/
 │       └── test/                     # JVM 单元测试
 ├── docs/                             # 设计、开发记录、里程碑验证与接口契约
 ├── gradle/                           # Version Catalog 与 Wrapper
-├── tools/                            # 只读 APK/资源分析脚本
+├── tools/                            # 合成 mock server、instrumentation 结果校验、只读 APK/资源分析脚本
 ├── .github/workflows/android-ci.yml  # GitHub Actions CI
 ├── build.gradle.kts · settings.gradle.kts · gradle.properties
 └── README.md
@@ -84,7 +84,7 @@ xmsb.releaseKeyAlias
 xmsb.releaseKeyPassword
 ```
 
-建议写入用户级 `~/.gradle/gradle.properties` 或由 CI 受信任的 Secret 注入，不要提交到仓库。未提供四项属性时构建产出未签名 Release APK。
+建议仅在本地可信环境写入用户级 `~/.gradle/gradle.properties` 或通过受保护可信 ref/Environment 的独立正式签名流程注入，不要提交到仓库。**PR CI 一律只构建未签名诊断包**：不引用签名 Secret、不解码 keystore、不传签名参数、不创建 GitHub Release；本轮不创建假签名流程。未提供四项属性时构建产出未签名 Release APK。
 
 ## 服务端契约
 
@@ -103,10 +103,13 @@ xmsb.releaseKeyPassword
 
 - 本地运行：`./gradlew :app:testDebugUnitTest :app:lintRelease --no-daemon`
 - GitHub Actions 工作流：`.github/workflows/android-ci.yml`
-  - 触发：`push`、`pull_request`、`workflow_dispatch`
-  - 环境：Ubuntu + JDK 21 + Android SDK（platforms;android-36、build-tools 34.0.0 / 35.0.0）
-  - 步骤：Gradle Wrapper 校验 → JVM 单测 → `lintRelease` + `assembleRelease` → 上传未签名 Release APK 与失败报告
-- 模拟器/真机回归覆盖首页三频道、分类筛选、搜索、收藏/历史、通知、详情、管理台、深色模式、1.5× 字号、进程重建与离线退出；历史验证记录见 `docs/16-里程碑验证记录.md`。
+  - 触发：`push`、`pull_request`、`workflow_dispatch`；`push`/`pull_request` 分支白名单为 `main`、`ci/android-gate`、`repair/android-20270102-014149`、`fix/android-ci-20270102-014149`。
+  - `build` job：Ubuntu + JDK 21 + Android SDK（platforms;android-36、build-tools 34.0.0 / 35.0.0）→ JVM 单测 → `compileDebugAndroidTestKotlin` → `lintRelease` + `assembleRelease` → 上传未签名 Release APK 与失败报告。
+  - `instrumentation` job：API 35 x86_64 headless 模拟器 + 仓库内合成 mock（`tools/android_mock_server.py`，仅 127.0.0.1:18080）+ `adb reverse` → `connectedDebugAndroidTest` → `tools/verify_android_test_results.py` 校验 JUnit XML（`com.xmsb.app.Wp11AcceptanceTest`，至少 8 条、无失败/错误/跳过）与 logcat（无 `FATAL EXCEPTION` / `ANR in com.xmsb.app`）→ 无论成败上传 instrumentation XML、HTML 报告、logcat、mock/emulator 日志。
+  - `rc-release` job（仅 PR 的 opened/synchronize/reopened，只读诊断）：顶层与每个 job 均 `permissions: contents: read`，检出 `persist-credentials: false`，不使用 `pull_request_target`。检出 PR head commit，固定 `unsigned-diagnostic` 构建 debug 可安装诊断 APK + unsigned Release 诊断 APK；不引用签名 secrets、不解码 keystore、不传签名参数、不执行 `gh release`。同仓 PR 与 fork-equivalent PR 走相同的只读诊断路径，仅上传 `android-rc-<tag>` workflow artifact（白名单：debug APK、unsigned Release APK、`mapping.txt`、`SHA256SUMS`、脱敏日志 `rc-build.log`）。正式签名属于受保护可信 ref/Environment 的独立流程，本轮无密钥不创建假签名流程。策略由 `tools/tests/test_ci_privilege_policy.py` 逐 job 校验。
+  - 本地复现命令、覆盖矩阵、未覆盖项与排障说明见 [docs/ci-gate.md](docs/ci-gate.md)。
+- **PR 合并门槛**：所有 CI jobs 成功 **且** CodeRabbit 审查通过、全部审查意见已解决。详见 [docs/ci-gate.md](docs/ci-gate.md)。
+- 功能测试覆盖登录/管理员登录、首页/分类/搜索/详情/收藏、退出与 401 清理、管理台统计与申报清单、Jobs 全生命周期、通知列表/全部已读、个性化设置保存；JVM 单测覆盖 ViewModel 等逻辑。模拟器/真机手工回归历史见 `docs/16-里程碑验证记录.md`；未覆盖项见 `docs/ci-gate.md`。
 
 ## 设计文档
 

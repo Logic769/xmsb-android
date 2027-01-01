@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 站点管理（M6 第二批可写）：
- * - 顶部标题栏与空/错态都能进入「新增站点」；
+ * - 仅成功空列表可进入「新增站点」，加载中/刷新失败禁用，旧缓存只读展示；
  * - 卡片操作：编辑（SiteEditSheet）/ 启用停用（直接 PATCH {enabled:!enabled}）/ 删除（确认弹窗，接口型站点额外提示接口配置与请求头一并删除）；
  * - 写入成功/失败/表单错误均为 VM 的一次性事件（SharedFlow）：成功 Toast，表单错误留在 Sheet 内不关闭，列表操作失败弹错误对话框；
  * - 写失败不覆盖列表 state.error；列表刷新仍由 VM 负责。
@@ -91,33 +91,38 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
 
     private fun render(state: AdminSitesViewModel.UiState) {
         val b = _binding ?: return
-        val stale = state.error != null && state.sites.isNotEmpty()
-        b.btnStaleRefresh.visibility = if (stale) View.VISIBLE else View.GONE
-        b.tvSitesCount.text = if (stale) {
+        val hasCached = state.sites.isNotEmpty()
+        val staleWithCache = state.stale && hasCached
+        b.btnStaleRefresh.visibility = if (staleWithCache) View.VISIBLE else View.GONE
+        b.tvSitesCount.text = if (staleWithCache) {
             "共 ${state.sites.size} 个站点 · 更新失败，当前显示上次结果（请刷新成功后再操作）"
         } else {
             "共 ${state.total} 个站点"
         }
-        adapter?.submit(state.sites, state.inFlight)
         if (state.accessBlocked.blocked) {
             val access = state.accessBlocked
+            adapter?.submit(state.sites, state.inFlight, readOnly = true)
             b.btnAddSite.isEnabled = false
             b.btnAddSite.alpha = 0.4f
+            b.btnStaleRefresh.visibility = View.GONE
             showState(b, access.title(), access.message(), showRetry = false, showAdd = false)
             val msg = "${access.title()}，${access.message()}"
             if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
             return
         }
-        // 写保护以 ViewModel 的 stale 为准：刷新成功清除 stale 前不恢复新增入口
-        b.btnAddSite.isEnabled = !state.stale
-        b.btnAddSite.alpha = if (state.stale) 0.4f else 1f
+        // 写保护以 ViewModel 的 loading/stale 为准：刷新成功前不恢复新增入口
+        val canWrite = !state.loading && !state.stale && !state.accessBlocked.blocked
+        b.btnAddSite.isEnabled = canWrite
+        b.btnAddSite.alpha = if (canWrite) 1f else 0.4f
+        adapter?.submit(state.sites, state.inFlight, readOnly = !canWrite)
         when {
-            state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
-            stale -> {
+            staleWithCache -> {
                 b.llState.visibility = View.GONE
                 b.rvSites.visibility = View.VISIBLE
             }
-            state.error != null -> showState(b, "加载站点失败", state.error, showRetry = true, showAdd = true)
+            state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
+            state.stale -> showState(b, "加载站点失败", state.error ?: "请刷新后重试", showRetry = true, showAdd = false)
+            state.error != null -> showState(b, "加载站点失败", state.error, showRetry = true, showAdd = false)
             state.sites.isEmpty() -> showState(
                 b,
                 "暂无站点",
@@ -176,8 +181,15 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
 
     // ---- 新增 / 编辑 ----
 
+    /** 与 VM 写条件一致：!loading && !stale && !accessBlocked.blocked。 */
+    private fun canWrite(): Boolean {
+        val state = viewModel.state.value
+        return !state.loading && !state.stale && !state.accessBlocked.blocked
+    }
+
     private fun openSiteSheet(site: AdminSite?) {
         if (!isAdded) return
+        if (!canWrite()) return
         val ctx = context ?: return
         editSheet?.dismiss()
         val sheet = SiteEditSheet(

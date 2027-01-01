@@ -2,7 +2,18 @@ name: Android CI
 
 on:
   push:
+    branches:
+      - main
+      - ci/android-gate
+      - repair/android-20270102-014149
+      - fix/android-ci-20270102-014149
   pull_request:
+    branches:
+      - main
+      - ci/android-gate
+      - repair/android-20270102-014149
+      - fix/android-ci-20270102-014149
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -12,9 +23,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -22,18 +37,32 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        # 第三方 action 固定到完整 commit SHA（v3 标签指向该提交）
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           # 默认值包含已从 SDK 仓库移除的 'tools'，只装 platform-tools；其余组件在下一步显式安装
           packages: platform-tools
       - name: Install Android SDK components
         run: |
+          set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-36" "build-tools;34.0.0" "build-tools;35.0.0"
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
+      - name: Tooling unit tests
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          # 权限策略测试使用 PyYAML 结构化解析 workflow；runner 缺失时才安装锁定版本。
+          if ! python3 -c "import yaml" >/dev/null 2>&1; then
+            python3 -m pip install --user --break-system-packages 'PyYAML==6.0.3' \
+              || python3 -m pip install --user 'PyYAML==6.0.3'
+          fi
+          python3 -m unittest discover -s tools/tests -p 'test_*.py'
       - name: JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Compile instrumentation tests
+        run: ./gradlew :app:compileDebugAndroidTestKotlin --no-daemon --stacktrace
       - name: Lint and build unsigned Release
         run: ./gradlew :app:lintRelease :app:assembleRelease --no-daemon --stacktrace
       - name: Upload unsigned Release APK
@@ -53,3 +82,333 @@ jobs:
             app/build/reports/lint-results-release.html
             app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
           if-no-files-found: warn
+
+  instrumentation:
+    name: Instrumentation (API 35 + synthetic mock)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up Android SDK
+        # 第三方 action 固定到完整 commit SHA（v3 标签指向该提交）
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager \
+            "platforms;android-36" \
+            "platforms;android-35" \
+            "build-tools;34.0.0" \
+            "build-tools;35.0.0" \
+            "platform-tools" \
+            "emulator" \
+            "system-images;android-35;google_apis;x86_64"
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+      - name: Create API 35 AVD
+        run: |
+          set -euo pipefail
+          echo "no" | avdmanager create avd \
+            --force \
+            --name xmsb-api35 \
+            --package "system-images;android-35;google_apis;x86_64" \
+            --device "pixel_5"
+          avdmanager list avd
+          # avdmanager 可能写入 $HOME/.config/.android/avd（XDG/ANDROID_USER_HOME），
+          # emulator 默认只查 $ANDROID_AVD_HOME / $HOME/.android/avd；显式导出真实 AVD home。
+          AVD_PATH="$(avdmanager list avd | awk '/Path:/{print $2; exit}')"
+          if [ -z "$AVD_PATH" ] || [ ! -d "$AVD_PATH" ]; then
+            echo "::error::AVD path not found after creation"
+            exit 1
+          fi
+          AVD_HOME="$(dirname "$AVD_PATH")"
+          echo "ANDROID_AVD_HOME=$AVD_HOME" >> "$GITHUB_ENV"
+          echo "AVD created at $AVD_PATH (ANDROID_AVD_HOME=$AVD_HOME)"
+      - name: Grant KVM access to emulator
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is unavailable on this runner"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+      - name: Start headless API 35 emulator
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is unavailable; hardware acceleration is required for the API 35 emulator"
+            exit 1
+          fi
+          nohup "$ANDROID_HOME/emulator/emulator" -avd xmsb-api35 \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics \
+            -gpu swiftshader_indirect -camera-back none -camera-front none \
+            -memory 3072 -cores 4 > emulator.log 2>&1 &
+          echo $! > emulator.pid
+          timeout 240 adb wait-for-device
+          booted=""
+          for i in $(seq 1 210); do
+            booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$booted" = "1" ]; then
+              break
+            fi
+            if [ "$i" -eq 210 ]; then
+              echo "::error::emulator did not finish booting within 420s"
+              cat emulator.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          for i in $(seq 1 60); do
+            if adb shell pm path android >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "::error::package manager did not become ready"
+              exit 1
+            fi
+            sleep 1
+          done
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          # 托管 runner 上 Launcher 可能因软件渲染过慢触发 ANR；隐藏错误对话框，避免它抢占测试窗口焦点。
+          adb shell settings put global hide_error_dialogs 1 || true
+          adb shell svc power stayon true
+          adb shell wm dismiss-keyguard || true
+          adb shell input keyevent 82 || true
+          adb reverse tcp:18080 tcp:18080
+          echo "Emulator ready: Android $(adb shell getprop ro.build.version.release | tr -d '\r') / $(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+      - name: Start synthetic mock server
+        run: |
+          set -euo pipefail
+          nohup python3 tools/android_mock_server.py > mock-server.log 2>&1 &
+          echo $! > mock-server.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/__state >/dev/null 2>&1; then
+              echo "Mock server ready on 127.0.0.1:18080"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::synthetic mock server did not become ready"
+          cat mock-server.log || true
+          exit 1
+      - name: Prepare device for instrumentation
+        run: |
+          set -euo pipefail
+          adb reverse tcp:18080 tcp:18080
+          # 新 AVD 可能停留在锁屏/首次启动向导，Espresso 需要窗口焦点；先唤醒并解除锁屏。
+          adb shell input keyevent KEYCODE_WAKEUP || true
+          adb shell wm dismiss-keyguard || true
+          adb shell locksettings set-disabled true || true
+          adb shell settings put secure user_setup_complete 1 || true
+          adb shell settings put global device_provisioned 1 || true
+          adb shell settings put global hide_error_dialogs 1 || true
+          adb shell input keyevent 82 || true
+          adb shell input swipe 540 1800 540 600 || true
+          sleep 2
+          # 如仍有 ANR/锁屏对话框占用焦点，先按返回键清除再唤醒一次。
+          if adb shell dumpsys window | grep mCurrentFocus | grep -E 'Not Responding|Keyguard|StatusBar' >/dev/null 2>&1; then
+            adb shell input keyevent KEYCODE_BACK || true
+            sleep 1
+          fi
+          adb shell input keyevent KEYCODE_WAKEUP || true
+          adb shell wm dismiss-keyguard || true
+          adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+          adb logcat -c
+          adb devices -l
+      - name: Run connected instrumentation tests
+        id: connected
+        run: |
+          set -uo pipefail
+          set +e
+          ./gradlew :app:connectedDebugAndroidTest \
+            "-Pxmsb.apiBaseUrl=http://127.0.0.1:18080/insight/api/" \
+            --no-daemon --stacktrace 2>&1 | tee instrumentation-gradle.log
+          gradle_rc=${PIPESTATUS[0]}
+          set -e
+          echo "gradle_rc=${gradle_rc}" >> "$GITHUB_OUTPUT"
+          adb logcat -d -v threadtime > logcat-connected.txt 2>&1 || true
+          curl -fsS http://127.0.0.1:18080/__state > mock-server-state.json 2>/dev/null || true
+          exit "${gradle_rc}"
+      - name: Verify instrumentation test results
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 tools/verify_android_test_results.py \
+            --results-dir app/build/outputs/androidTest-results/connected/debug \
+            --suite com.xmsb.app.Wp11AcceptanceTest \
+            --min-tests 8 \
+            --logcat logcat-connected.txt
+      - name: Upload instrumentation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumentation-results
+          path: |
+            app/build/outputs/androidTest-results/
+            app/build/reports/androidTests/
+            instrumentation-gradle.log
+            logcat-connected.txt
+            mock-server.log
+            mock-server-state.json
+            emulator.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Stop emulator and mock server
+        if: always()
+        run: |
+          set +e
+          adb emu kill >/dev/null 2>&1 || true
+          if [ -f mock-server.pid ]; then
+            kill "$(cat mock-server.pid)" 2>/dev/null || true
+          fi
+          if [ -f emulator.pid ]; then
+            kill "$(cat emulator.pid)" 2>/dev/null || true
+          fi
+
+  rc-release:
+    name: PR diagnostic build (no release)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Compute diagnostic identity
+        id: meta
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_NUMBER:-}" ] || [ -z "${HEAD_SHA:-}" ]; then
+            echo "::error::missing pull_request metadata"
+            exit 1
+          fi
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          TAG="android-rc-pr${PR_NUMBER}-${SHORT_SHA}"
+          {
+            echo "tag=$TAG"
+            echo "short_sha=$SHORT_SHA"
+            echo "head_sha=$HEAD_SHA"
+            echo "pr_number=$PR_NUMBER"
+          } >> "$GITHUB_OUTPUT"
+          echo "PR diagnostic artifacts: $TAG (unsigned-diagnostic only)"
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up Android SDK
+        # 第三方 action 固定到完整 commit SHA（v3 标签指向该提交）
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+      - name: Build diagnostic debug and unsigned Release APKs
+        id: build_rc
+        env:
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          DIST="$PWD/dist"
+          mkdir -p "$DIST"
+          echo "mode=unsigned-diagnostic" >> "$GITHUB_OUTPUT"
+          # PR 路径只构建诊断包：不读取仓库凭证、不解码证书、不传签名参数。
+          # 分块增量脱敏并立即 flush 到 stdout 与 rc-build.log；同时检查 producer 与 reader 退出码。
+          set +e
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace 2>&1 \
+            | python3 tools/redact_rc_log.py rc-build.log
+          pipe_status=("${PIPESTATUS[@]}")
+          set -e
+          if [ "${pipe_status[0]:-1}" -ne 0 ]; then exit "${pipe_status[0]}"; fi
+          if [ "${pipe_status[1]:-1}" -ne 0 ]; then exit "${pipe_status[1]}"; fi
+          cp app/build/outputs/apk/debug/app-debug.apk "$DIST/xmsb-android-debug-${RC_TAG}.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$DIST/xmsb-android-release-unsigned-${RC_TAG}.apk"
+          cp app/build/outputs/mapping/release/mapping.txt "$DIST/mapping.txt"
+      - name: Verify diagnostic APKs and generate checksums
+        env:
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          python3 tools/write_rc_verification.py \
+            --dist-dir dist \
+            --mode unsigned-diagnostic \
+            --tag "$RC_TAG" \
+            --pr-number "$PR_NUMBER" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "$RUN_ID" \
+            --run-url "$RUN_URL" \
+            --repository "$REPOSITORY" \
+            --apksigner "$APKSIGNER"
+      - name: Write diagnostic job summary
+        env:
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### PR diagnostic artifacts (unsigned only)"
+            echo ""
+            echo "- Diagnostic tag: ${RC_TAG}"
+            echo "- PR: #${PR_NUMBER}"
+            echo "- Head commit: ${HEAD_SHA}"
+            echo "- Workflow run: ${RUN_URL}"
+            echo ""
+            echo "This PR job has read-only permissions, references no repository credentials, and does not create or update a GitHub Release."
+            echo "The debug APK is installable for diagnostics; the Release APK is unsigned and not installable. Formal signing is out of scope for PR CI."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-rc-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/xmsb-android-debug-*.apk
+            dist/xmsb-android-release-unsigned-*.apk
+            dist/mapping.txt
+            dist/SHA256SUMS
+            rc-build.log
+          if-no-files-found: warn
+          retention-days: 30

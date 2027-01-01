@@ -25,16 +25,16 @@ class AdminUsersAdapter(
     private val onResetPassword: (User) -> Unit,
 ) : ListAdapter<AdminUsersAdapter.Row, AdminUsersAdapter.VH>(DIFF) {
 
-    data class Row(val user: User, val busy: Boolean)
+    data class Row(val user: User, val busy: Boolean, val readOnly: Boolean = false)
 
-    fun submit(list: List<User>, inFlightKeys: Set<String> = emptySet()) {
+    fun submit(list: List<User>, inFlightKeys: Set<String> = emptySet(), readOnly: Boolean = false) {
         submitList(list.map { user ->
             val busy = inFlightKeys.any {
                 it == AdminUsersViewModel.roleKey(user.id) ||
                     it == AdminUsersViewModel.statusKey(user.id) ||
                     it == AdminUsersViewModel.resetKey(user.id)
             }
-            Row(user, busy)
+            Row(user, busy, readOnly)
         })
     }
 
@@ -47,6 +47,7 @@ class AdminUsersAdapter(
         val row = getItem(position)
         val item = row.user
         val busy = row.busy
+        val readOnly = row.readOnly
         val b = holder.b
         val ctx = b.root.context
         val username = item.username.ifBlank { "未命名账号" }
@@ -72,12 +73,13 @@ class AdminUsersAdapter(
         b.tvUserBusy.visibility = if (busy) View.VISIBLE else View.INVISIBLE
         b.tvUserStatusAction.text = if (active) "禁用" else "启用"
         b.tvUserResetAction.visibility = if (isSelf) View.GONE else View.VISIBLE
-        setActionEnabled(b.tvUserRoleAction, !busy)
-        setActionEnabled(b.tvUserStatusAction, !busy)
-        setActionEnabled(b.tvUserResetAction, !busy && !isSelf)
-        b.tvUserRoleAction.setOnClickListener { if (!busy) onRole(item) }
-        b.tvUserStatusAction.setOnClickListener { if (!busy) onToggleStatus(item) }
-        b.tvUserResetAction.setOnClickListener { if (!busy && !isSelf) onResetPassword(item) }
+        val actionsEnabled = !busy && !readOnly
+        setActionEnabled(b.tvUserRoleAction, actionsEnabled)
+        setActionEnabled(b.tvUserStatusAction, actionsEnabled)
+        setActionEnabled(b.tvUserResetAction, actionsEnabled && !isSelf)
+        b.tvUserRoleAction.setOnClickListener { if (actionsEnabled) onRole(item) }
+        b.tvUserStatusAction.setOnClickListener { if (actionsEnabled) onToggleStatus(item) }
+        b.tvUserResetAction.setOnClickListener { if (actionsEnabled && !isSelf) onResetPassword(item) }
     }
 
     private fun setActionEnabled(view: View, enabled: Boolean) {
