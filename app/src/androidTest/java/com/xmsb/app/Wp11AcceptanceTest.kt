@@ -480,12 +480,30 @@ class Wp11AcceptanceTest {
         ActivityScenario.launch<MainActivity>(
             Intent(context, MainActivity::class.java),
         ).use {
-            waitForId(R.id.homeTabBar)
-            onView(withId(R.id.navProfile)).perform(click())
-            waitForId(R.id.llRowSoftware)
-            onView(withId(R.id.llRowSoftware)).perform(click())
-            waitForId(R.id.llSoftwarePref)
-            onView(withId(R.id.llSoftwarePref)).perform(click())
+            // ActivityScenario 可能恢复上次停留在 Home、Profile 主列表或已展开的设置面板，逐一兼容。
+            var alreadyOnPrefs = false
+            try {
+                waitForId(R.id.swPush, 4_000)
+                alreadyOnPrefs = true
+            } catch (_: Throwable) {
+                // 需要先导航到设置面板
+            }
+            if (!alreadyOnPrefs) {
+                var onHome = false
+                try {
+                    waitForId(R.id.homeTabBar, 4_000)
+                    onHome = true
+                } catch (_: Throwable) {
+                    // 已恢复 Profile 主界面
+                }
+                if (onHome) {
+                    onView(withId(R.id.navProfile)).perform(click())
+                }
+                waitForId(R.id.llRowSoftware, 15_000)
+                onView(withId(R.id.llRowSoftware)).perform(click())
+                waitForId(R.id.llSoftwarePref, 15_000)
+                onView(withId(R.id.llSoftwarePref)).perform(click())
+            }
             waitForId(R.id.swPush, 20_000)
             waitForChecked(R.id.swPush, false, 25_000)
         }
