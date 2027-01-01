@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Filter Gradle output stream: redact configured secret values and write log."""
+"""Redact configured secret values from Gradle output and write the log.
+
+Reads the complete stdin before replacing secrets so that multi-line secret
+values cannot slip through line-by-line matching.
+"""
 from __future__ import annotations
 
 import os
@@ -15,13 +19,12 @@ def main() -> int:
     secrets = [os.environ.get(name, '') for name in sys.argv[2:]]
     # Replace longer values first so a short alias cannot partially mask a longer password.
     secrets = sorted({value for value in secrets if value}, key=len, reverse=True)
+    redacted = sys.stdin.read()
+    for value in secrets:
+        redacted = redacted.replace(value, '***')
     with out_path.open('w', encoding='utf-8', errors='replace', newline='') as fh:
-        for line in sys.stdin:
-            redacted = line
-            for value in secrets:
-                redacted = redacted.replace(value, '***')
-            fh.write(redacted)
-            sys.stdout.write(redacted)
+        fh.write(redacted)
+    sys.stdout.write(redacted)
     return 0
 
 

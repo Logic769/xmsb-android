@@ -49,6 +49,14 @@ class RedactRcLogTests(unittest.TestCase):
         out, _ = self._run('中文构建日志 ✓\n', {'S': 'hidden'})
         self.assertEqual(out, '中文构建日志 ✓\n')
 
+    def test_multiline_secret_value_redacted_across_line_boundaries(self) -> None:
+        secret = 'first-part\nsecond-part'
+        text = 'before first-part\nsecond-part after\nplain\n'
+        out, stdout = self._run(text, {'MULTI': secret})
+        self.assertEqual(out, 'before *** after\nplain\n')
+        self.assertNotIn('first-part', stdout)
+        self.assertNotIn('second-part', stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

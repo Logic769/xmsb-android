@@ -349,6 +349,15 @@ jobs:
               echo "::error::Incomplete release signing secrets; missing:$missing"
               exit 1
             fi
+            # 含 CR/LF 的 secret 会被 Gradle 拆行、无法整体脱敏，预检直接拒绝。
+            for name in XMSB_RELEASE_STORE_BASE64 XMSB_RELEASE_STORE_PASSWORD XMSB_RELEASE_KEY_ALIAS XMSB_RELEASE_KEY_PASSWORD; do
+              case "${!name}" in
+                *$'\n'*|*$'\r'*)
+                  echo "::error::release signing secret $name contains newline characters"
+                  exit 1
+                  ;;
+              esac
+            done
             STORE="$RUNNER_TEMP/xmsb-release.keystore"
             printf '%s' "$XMSB_RELEASE_STORE_BASE64" | base64 -d > "$STORE"
             chmod 600 "$STORE"
@@ -378,8 +387,8 @@ jobs:
               "-Pxmsb.releaseKeyPassword=$XMSB_RELEASE_KEY_PASSWORD"
             )
           fi
-          # 流式脱敏：把已配置的 secret 值替换为 *** 后再写入 stdout 与 rc-build.log，
-          # 即使 Gradle 在签名失败时把 alias 打进错误信息，artifact 中也不会出现明文。
+          # 读取完整输出后脱敏（支持跨行 secret），把已配置的 secret 值替换为 *** 后再写入
+          # stdout 与 rc-build.log；即使 Gradle 在签名失败时把 alias 打进错误信息，artifact 中也不会出现明文。
           set +e
           ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | python3 tools/redact_rc_log.py rc-build.log \
             XMSB_RELEASE_STORE_PASSWORD XMSB_RELEASE_KEY_ALIAS XMSB_RELEASE_KEY_PASSWORD XMSB_RELEASE_STORE_BASE64
