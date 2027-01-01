@@ -130,7 +130,7 @@ jobs:
             -no-window -no-audio -no-boot-anim -no-snapshot \
             -no-metrics \
             -gpu swiftshader_indirect -camera-back none -camera-front none \
-            -memory 2048 -cores 2 > emulator.log 2>&1 &
+            -memory 3072 -cores 4 > emulator.log 2>&1 &
           echo $! > emulator.pid
           timeout 240 adb wait-for-device
           booted=""
@@ -159,6 +159,8 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
+          # 托管 runner 上 Launcher 可能因软件渲染过慢触发 ANR；隐藏错误对话框，避免它抢占测试窗口焦点。
+          adb shell settings put global hide_error_dialogs 1 || true
           adb shell svc power stayon true
           adb shell wm dismiss-keyguard || true
           adb shell input keyevent 82 || true
@@ -189,10 +191,15 @@ jobs:
           adb shell locksettings set-disabled true || true
           adb shell settings put secure user_setup_complete 1 || true
           adb shell settings put global device_provisioned 1 || true
+          adb shell settings put global hide_error_dialogs 1 || true
           adb shell input keyevent 82 || true
           adb shell input swipe 540 1800 540 600 || true
-          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME || true
           sleep 2
+          # 如仍有 ANR/锁屏对话框占用焦点，先按返回键清除再唤醒一次。
+          if adb shell dumpsys window | grep mCurrentFocus | grep -E 'Not Responding|Keyguard|StatusBar' >/dev/null 2>&1; then
+            adb shell input keyevent KEYCODE_BACK || true
+            sleep 1
+          fi
           adb shell input keyevent KEYCODE_WAKEUP || true
           adb shell wm dismiss-keyguard || true
           adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
