@@ -100,7 +100,8 @@ class LoginViewModel(
             _state.update { it.copy(error = "请输入用户名和密码", errorPhase = UiPhase.ERROR) }
             return
         }
-        if (_state.value.loading) return
+        // 会话恢复/校验期间与禁用登录按钮保持一致：忽略键盘完成键等绕过禁用态的提交
+        if (_state.value.loading || _state.value.checkingSession) return
         loginJob?.cancel()
         val seq = ++authSeq
         loginJob = scope().launch {

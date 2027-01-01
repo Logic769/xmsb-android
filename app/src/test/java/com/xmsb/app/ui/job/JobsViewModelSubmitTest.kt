@@ -120,6 +120,60 @@ class JobsViewModelSubmitTest {
             assertNull(st.submitError)
             assertEquals(payload, st.submitPayload)
             assertTrue("202 queued 后应接入现有轮询", getCalls.get() >= 1)
+
+            // 成功后保留的输入不得作为“重试”再次提交创建请求
+            val submitCallsAfterSuccess = submitCalls.get()
+            vm.retrySubmit()
+            delay(50)
+            assertEquals("成功后 retrySubmit 不应再次发起创建请求", submitCallsAfterSuccess, submitCalls.get())
+            assertNull(vm.state.value.submitError)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun submitSuccessWhileBackground_savesJobWithoutPolling_thenResumesOnForeground() = runBlocking {
+        val scope = TestSupport.newScope()
+        try {
+            val gate = CompletableDeferred<Unit>()
+            val submitCalls = AtomicInteger(0)
+            val getCalls = AtomicInteger(0)
+            val api = TestSupport.apiProxy { name, _ ->
+                when (name) {
+                    "submitJob" -> {
+                        submitCalls.incrementAndGet()
+                        runBlocking { gate.await() }
+                        ok(queued)
+                    }
+                    "getJob" -> {
+                        getCalls.incrementAndGet()
+                        ok(partial)
+                    }
+                    else -> error("unexpected $name")
+                }
+            }
+            val vm = viewModel(api, scope)
+            val payload = buildJsonObject { put("type", "crawl") }
+            vm.submitJob(payload)
+            awaitUntil { vm.state.value.submitting && submitCalls.get() == 1 }
+            // 提交等待期间进入后台；成功响应到达时不得在后台启动轮询
+            vm.onBackground()
+            gate.complete(Unit)
+            awaitUntil { vm.state.value.selectedJobId == "job-1" && !vm.state.value.submitting }
+            delay(80)
+            var st = vm.state.value
+            assertEquals("后台不应启动轮询请求", 0, getCalls.get())
+            assertEquals(JobPhase.PAUSED, st.phase)
+            assertTrue(st.jobs.any { it.id == "job-1" })
+            assertEquals("job-1", st.job?.id)
+
+            // 回到前台后继续轮询
+            vm.onForeground()
+            awaitUntil { getCalls.get() >= 1 && vm.state.value.terminal }
+            st = vm.state.value
+            assertEquals("job-1", st.job?.id)
+            assertTrue(st.terminal)
         } finally {
             scope.cancel()
         }

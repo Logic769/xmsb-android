@@ -103,6 +103,50 @@ class LoginViewModelGenerationTest {
     }
 
     @Test
+    fun loginDuringSessionCheck_isIgnored_andCheckingSessionRecoversAfterFailure() = runBlocking {
+        val scope = TestSupport.newScope()
+        try {
+            val checkGate = CompletableDeferred<Unit>()
+            val loginCalls = AtomicInteger(0)
+            val prefs = Prefs(FakeSharedPreferences().prefs)
+            prefs.token = "tok" // 有 token 无用户快照：resume() 进入阻塞会话校验
+            val api = TestSupport.apiProxy { name, _ ->
+                when (name) {
+                    "me" -> {
+                        runBlocking { checkGate.await() }
+                        throw RuntimeException("network down")
+                    }
+                    "login" -> {
+                        loginCalls.incrementAndGet()
+                        ok(LoginResponse(token = "fresh", expiresAt = null, user = TestSupport.user(username = "alice")))
+                    }
+                    else -> error("unexpected $name")
+                }
+            }
+            val repo = AuthRepository(api, prefs, TestSupport.json)
+            val vm = LoginViewModel(repo) { scope }
+            vm.resume()
+            awaitUntil { vm.state.value.checkingSession }
+            // 会话检查期间提交登录必须被忽略，不能递增 authSeq 使恢复结果失效
+            vm.login("alice", "pw", adminMode = false)
+            delay(40)
+            assertEquals(0, loginCalls.get())
+            assertTrue(vm.state.value.checkingSession)
+            assertFalse(vm.state.value.loading)
+
+            checkGate.complete(Unit)
+            awaitUntil { !vm.state.value.checkingSession }
+            assertFalse(vm.state.value.loading)
+            // 会话检查结束后登录入口恢复可用
+            vm.login("alice", "pw", adminMode = false)
+            awaitUntil { vm.state.value.success && !vm.state.value.loading }
+            assertEquals(1, loginCalls.get())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun loginErrorsAreUserSafeAndCarryTypedPhase() = runBlocking {
         val scope = TestSupport.newScope()
         try {

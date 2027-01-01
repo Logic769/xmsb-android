@@ -8,6 +8,7 @@ import com.xmsb.app.data.model.AdminSite
 import com.xmsb.app.data.model.ApiException
 import com.xmsb.app.data.model.User
 import com.xmsb.app.data.repo.AdminRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -173,6 +174,70 @@ class AdminStaleGuardTest {
             collectJob.cancel()
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun sitesRetryKeepsStaleTrueWhileLoadingUntilRefreshSucceeds() = runBlocking {
+        val scope = TestSupport.newScope()
+        try {
+            var fail = false
+            var gate: CompletableDeferred<Unit>? = null
+            val api = TestSupport.apiProxy { name, _ ->
+                assertEquals("adminSites", name)
+                gate?.let { runBlocking { it.await() } }
+                if (fail) throw RuntimeException("Traceback SQLSTATE provider https://internal.secret/x")
+                okWithMeta(listOf(site()), 1, 0)
+            }
+            val vm = AdminSitesViewModel(AdminRepository(api, json), scopeProvider = { scope })
+            vm.refresh()
+            awaitUntil { vm.state.value.sites.size == 1 && !vm.state.value.loading }
+            assertFalse(vm.state.value.stale)
+
+            fail = true
+            vm.refresh()
+            awaitUntil { vm.state.value.error != null && !vm.state.value.loading }
+            assertTrue(vm.state.value.stale)
+
+            // 重试加载期间 error 清空但 stale 保留：新增入口必须继续禁用
+            fail = false
+            gate = CompletableDeferred()
+            vm.refresh()
+            awaitUntil { vm.state.value.loading }
+            val retrying = vm.state.value
+            assertTrue("刷新成功前 stale 必须保持", retrying.stale)
+            assertNull(retrying.error)
+
+            gate.complete(Unit)
+            awaitUntil { !vm.state.value.loading && !vm.state.value.stale }
+            assertNull(vm.state.value.error)
+            assertEquals(1, vm.state.value.sites.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun adminAddEntriesUseViewModelStaleInsteadOfLocallyDerivedFlag() {
+        val appDir = listOf(File("."), File("app"), File("androidapp/app"))
+            .map { it.absoluteFile }
+            .firstOrNull { File(it, "src/main/java/com/xmsb/app/ui/admin/AdminSitesFragment.kt").isFile }
+            ?: error("cannot locate app module")
+        val cases = listOf(
+            "src/main/java/com/xmsb/app/ui/admin/AdminSitesFragment.kt" to "b.btnAddSite",
+            "src/main/java/com/xmsb/app/ui/admin/AdminUsersFragment.kt" to "b.btnAddUser",
+        )
+        for ((relative, button) in cases) {
+            val source = File(appDir, relative).readText()
+            assertTrue(
+                "$relative 新增入口必须直接使用 state.stale",
+                source.contains("$button.isEnabled = !state.stale") &&
+                    source.contains("$button.alpha = if (state.stale) 0.4f else 1f"),
+            )
+            assertFalse(
+                "$relative 不得用局部推导的 stale 提前恢复新增入口",
+                source.contains("$button.isEnabled = !stale") || source.contains("$button.alpha = if (stale) 0.4f else 1f"),
+            )
         }
     }
 

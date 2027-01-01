@@ -105,6 +105,8 @@ class JobsViewModel(
     private var submitSeq = 0
     private var pendingSubmitPayload: JsonObject? = null
     private var pendingSubmitKey: String? = null
+    /** 生命周期前后台状态：后台收到提交成功只保存新作业，不启动轮询，回到前台再继续。 */
+    private var inBackground: Boolean = false
 
     init {
         runner.onUpdate = { publish() }
@@ -214,11 +216,20 @@ class JobsViewModel(
                             submitErrorPhase = null,
                             selectedJobId = id,
                             jobs = listOf(job) + old.jobs.filterNot { it.id == id },
+                            // 切换到新作业：丢弃旧作业的恢复状态，避免错误/提示串到新作业
+                            resuming = false,
+                            resumeError = null,
+                            resumeNotice = "",
                         )
                     }
                     persistSelection()
                     persistPollingIntent(true)
-                    runner.startWithJob(scope(), job)
+                    if (inBackground) {
+                        // 后台：只保存新作业与暂停态轮询意图，不启动轮询（startWithJob 固定 hidden=false）
+                        session.start(job, hidden = true)
+                    } else {
+                        runner.startWithJob(scope(), job)
+                    }
                     publish()
                 },
                 onFailure = { e ->
@@ -245,7 +256,10 @@ class JobsViewModel(
 
     /** 重试上次失败的提交：沿用保留的 payload 与（可复用时的）幂等键。 */
     fun retrySubmit() {
-        val payload = _state.value.submitPayload ?: return
+        val st = _state.value
+        // 只有上次提交失败才允许重试；成功后的输入仅保留展示，不再触发二次创建请求
+        if (st.submitting || st.submitError == null) return
+        val payload = st.submitPayload ?: return
         submitJob(payload)
     }
 
@@ -349,12 +363,14 @@ class JobsViewModel(
 
     /** STARTED：恢复因后台暂停的轮询并立即补拉 */
     fun onForeground() {
+        inBackground = false
         runner.onForeground(scope())
         publish()
     }
 
     /** STOPPED：取消协程/在途请求，暂停轮询并保留 jobId 与最后状态 */
     fun onBackground() {
+        inBackground = true
         runner.onBackground()
         publish()
     }

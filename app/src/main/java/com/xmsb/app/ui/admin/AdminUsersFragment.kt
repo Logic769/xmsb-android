@@ -311,8 +311,9 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
             if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
             return
         }
-        b.btnAddUser.isEnabled = !stale
-        b.btnAddUser.alpha = if (stale) 0.4f else 1f
+        // 写保护以 ViewModel 的 stale 为准：刷新成功清除 stale 前不恢复新增入口
+        b.btnAddUser.isEnabled = !state.stale
+        b.btnAddUser.alpha = if (state.stale) 0.4f else 1f
         b.btnQuery.isEnabled = true
         b.btnQuery.alpha = 1f
         if (b.etQuery.text?.toString() != state.draftQuery) {

@@ -51,6 +51,53 @@ class UiAccessibilityStaticTest {
         assertTrue("$label minWidth 应 >= ${minDp}dp，实际 $value", value != null && value >= minDp)
     }
 
+    /** 从 marker 后第一个 '{' 起按花括号配对截取完整代码块（含嵌套 lambda）。 */
+    private fun blockStartingAt(source: String, marker: String): String {
+        val markerIndex = source.indexOf(marker)
+        assertTrue("缺少 $marker", markerIndex >= 0)
+        val open = source.indexOf('{', markerIndex)
+        assertTrue("$marker 后应存在代码块", open >= 0)
+        var depth = 0
+        for (i in open until source.length) {
+            when (source[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return source.substring(open, i + 1)
+                }
+            }
+        }
+        error("代码块未闭合: $marker")
+    }
+
+    /** 返回 marker 每次出现后第一个 '{' 起的完整代码块（用于同文件存在多个同名监听器）。 */
+    private fun blocksStartingAt(source: String, marker: String): List<String> {
+        val blocks = mutableListOf<String>()
+        var from = 0
+        while (true) {
+            val markerIndex = source.indexOf(marker, from)
+            if (markerIndex < 0) break
+            val open = source.indexOf('{', markerIndex)
+            if (open >= 0) {
+                var depth = 0
+                for (i in open until source.length) {
+                    when (source[i]) {
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                blocks += source.substring(open, i + 1)
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            from = markerIndex + marker.length
+        }
+        return blocks
+    }
+
     @Test
     fun listedTouchTargetsAreAtLeast48dp() {
         val category = doc("src/main/res/layout/fragment_category.xml")
@@ -63,6 +110,7 @@ class UiAccessibilityStaticTest {
 
         val homeDist = doc("src/main/res/layout/item_home_dist.xml")
         assertMinWidthAtLeast(findById(homeDist, "tvCount"), 48, "home_dist/tvCount")
+        assertMinHeightAtLeast(homeDist.documentElement as Element, 48, "home_dist/root")
 
         val searchFilter = doc("src/main/res/layout/sheet_search_filter.xml")
         assertMinHeightAtLeast(findById(searchFilter, "cbHighRelevance"), 48, "search_filter/cbHighRelevance")
@@ -93,7 +141,16 @@ class UiAccessibilityStaticTest {
             val text = File(appDir, relative).readText()
             assertTrue("$relative 应显式请求初始焦点", text.contains("requestFocus()"))
             assertTrue("$relative 应保存触发控件焦点", text.contains("currentFocus"))
-            assertTrue("$relative 应在关闭后恢复焦点", text.contains("previousFocus"))
+            assertTrue("$relative 应保留 previousFocus", text.contains("previousFocus"))
+            val dismissBlocks = blocksStartingAt(text, "setOnDismissListener")
+            assertTrue("$relative 应包含 setOnDismissListener 代码块", dismissBlocks.isNotEmpty())
+            assertTrue(
+                "$relative setOnDismissListener 内应在关闭后恢复 previousFocus 的 requestFocus()",
+                dismissBlocks.any {
+                    Regex("""previousFocus\s*\?\.\s*takeIf\s*\{[^}]*\}\s*\?\.\s*requestFocus\(\)""")
+                        .containsMatchIn(it)
+                },
+            )
         }
         val tempPwd = File(appDir, sources.last()).readText()
         assertTrue("临时密码弹窗初始焦点应落在主按钮", tempPwd.contains("BUTTON_POSITIVE") && tempPwd.contains("requestFocus()"))
@@ -119,7 +176,16 @@ class UiAccessibilityStaticTest {
             val text = File(appDir, relative).readText()
             assertTrue("$relative stale 刷新入口应调用 viewModel.refresh()", text.contains("btnStaleRefresh.setOnClickListener { viewModel.refresh() }"))
             assertTrue("$relative stale 时显示刷新入口", text.contains("btnStaleRefresh.visibility = if (stale) View.VISIBLE else View.GONE"))
-            assertTrue("$relative stale 时保留旧列表可读", text.contains("rvSites.visibility = View.VISIBLE") || text.contains("rvUsers.visibility = View.VISIBLE"))
+            val staleBranch = blockStartingAt(text, "stale -> {")
+            val expectedVisible = if (relative.endsWith("AdminSitesFragment.kt")) {
+                "b.rvSites.visibility = View.VISIBLE"
+            } else {
+                "b.rvUsers.visibility = View.VISIBLE"
+            }
+            assertTrue(
+                "$relative stale 分支内必须显式恢复旧列表可见（不能由正常成功分支代替）",
+                staleBranch.contains(expectedVisible),
+            )
         }
     }
 }

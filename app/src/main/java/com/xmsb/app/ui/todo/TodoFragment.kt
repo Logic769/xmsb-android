@@ -109,9 +109,20 @@ class TodoFragment : Fragment() {
             state.loading && !hasItems -> "正在加载…"
             state.error != null && state.stale -> {
                 val base = todoSummary(state)
-                "${UiCopy.staleText(state.updatedAt, "待办更新失败，当前显示上次结果")}：${state.error}（$base）"
+                "${UiCopy.staleText(state.updatedAt, "待办更新失败，当前显示上次结果")}：${state.error}（$base），点击重试"
             }
             else -> todoSummary(state)
+        }
+        // 保留旧列表时 llState（含 btnRetry）隐藏：让错误摘要本身成为可聚焦的重试入口
+        val retryFromSummary = hasItems && state.error != null
+        b.tvTodoSummary.isClickable = retryFromSummary
+        b.tvTodoSummary.isFocusable = retryFromSummary
+        if (retryFromSummary) {
+            b.tvTodoSummary.setOnClickListener { viewModel.load(showLoading = false) }
+            b.tvTodoSummary.contentDescription = "待办更新失败，点击重试"
+        } else {
+            b.tvTodoSummary.setOnClickListener(null)
+            b.tvTodoSummary.contentDescription = null
         }
         if (hasItems) {
             b.llState.visibility = View.GONE
