@@ -474,12 +474,20 @@ class Wp11AcceptanceTest {
             onView(withId(R.id.swPush)).check(matches(isNotChecked()))
             onView(withId(R.id.btnSavePref)).perform(scrollTo(), click())
             waitForMockPrefPush(false, 25_000)
-            // Leave and re-enter the panel: the saved false must survive a fresh GET.
-            onView(withId(R.id.ivPanelBack)).perform(click())
-            waitForId(R.id.llSoftwarePref, 10_000)
+        }
+        // 新建 Activity/ViewModel 重新读取服务端偏好：仅在同一 ViewModel 内重开面板会因 prefLoaded=true
+        // 跳过 GET（CodeRabbit 指出），无法验证保存后的服务端持久化；这里强制一次全新加载。
+        ActivityScenario.launch<MainActivity>(
+            Intent(context, MainActivity::class.java),
+        ).use {
+            waitForId(R.id.homeTabBar)
+            onView(withId(R.id.navProfile)).perform(click())
+            waitForId(R.id.llRowSoftware)
+            onView(withId(R.id.llRowSoftware)).perform(click())
+            waitForId(R.id.llSoftwarePref)
             onView(withId(R.id.llSoftwarePref)).perform(click())
             waitForId(R.id.swPush, 20_000)
-            waitForChecked(R.id.swPush, false, 10_000)
+            waitForChecked(R.id.swPush, false, 25_000)
         }
     }
 }

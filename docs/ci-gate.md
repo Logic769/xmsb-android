@@ -190,8 +190,8 @@ python3 tools/write_rc_verification.py --dist-dir dist-unsigned \
   --repository local/local --apksigner "$APKSIGNER"
 
 # signed 路径（本地临时 keystore，不要把 keystore/密码提交到仓库）
-keytool -genkeypair -keystore /tmp/local-release.keystore -storepass '${LOCAL_STORE_PW}' \
-  -keypass '${LOCAL_STORE_PW}' -alias local -keyalg RSA -keysize 2048 -validity 3650 \
+keytool -genkeypair -keystore /tmp/local-release.keystore -storepass "${LOCAL_STORE_PW}" \
+  -keypass "${LOCAL_STORE_PW}" -alias local -keyalg RSA -keysize 2048 -validity 3650 \
   -dname 'CN=Local RC Test'
 ./gradlew :app:assembleRelease --no-daemon \
   -Pxmsb.releaseStoreFile=/tmp/local-release.keystore \
