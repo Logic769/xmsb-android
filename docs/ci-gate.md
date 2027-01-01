@@ -73,7 +73,7 @@
 | `XMSB_RELEASE_KEY_ALIAS` | `xmsb.releaseKeyAlias` | 签名 key alias |
 | `XMSB_RELEASE_KEY_PASSWORD` | `xmsb.releaseKeyPassword` | key 密码 |
 
-- **四项都配置（`signed-release`）**：四项属性追加写入 runner 用户级 `~/.gradle/gradle.properties`（不写入仓库、不放到 Gradle 命令行），构建 signed `app-release.apk`，复制为 `xmsb-android-release-signed-<tag>.apk`，并运行 `apksigner verify --verbose --print-certs`；校验失败则 job 失败。job 末尾清理临时 keystore 与注入的属性行。
+- **四项都配置（`signed-release`）**：先用 `keytool -list` 校验 keystore 口令，再通过 Gradle `-Pxmsb.release*` 命令行参数传入四项属性（不写入 `gradle.properties`，也不写入仓库/日志），构建 signed `app-release.apk`，复制为 `xmsb-android-release-signed-<tag>.apk`，并运行 `apksigner verify --verbose --print-certs`；校验失败则 job 失败。job 末尾仅清理 `$RUNNER_TEMP` 下的临时 keystore 文件。
 - **四项都未配置（`unsigned-diagnostic`，默认 / fork PR）**：构建 `app-debug.apk` 与 `app-release-unsigned.apk`，复制为 `xmsb-android-debug-<tag>.apk` 与 `xmsb-android-release-unsigned-<tag>.apk`。只有 debug APK 可安装；unsigned Release 经 apksigner 校验按预期失败，仅作诊断。Release notes、`apk-verification.json`（`official_signed_release: false`）和文件名都明确标注“非正式签名 RC”，不得宣称为正式签名发布包。
 - 任何 secret 值都不会输出到日志或写入产物；`apk-verification.json` 只包含公开的证书 DN/指纹、apksigner 结果与产物哈希。
 
