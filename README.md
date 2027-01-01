@@ -36,7 +36,7 @@ androidapp/
 │       └── test/                     # JVM 单元测试
 ├── docs/                             # 设计、开发记录、里程碑验证与接口契约
 ├── gradle/                           # Version Catalog 与 Wrapper
-├── tools/                            # 只读 APK/资源分析脚本
+├── tools/                            # 合成 mock server、instrumentation 结果校验、只读 APK/资源分析脚本
 ├── .github/workflows/android-ci.yml  # GitHub Actions CI
 ├── build.gradle.kts · settings.gradle.kts · gradle.properties
 └── README.md
@@ -104,9 +104,12 @@ xmsb.releaseKeyPassword
 - 本地运行：`./gradlew :app:testDebugUnitTest :app:lintRelease --no-daemon`
 - GitHub Actions 工作流：`.github/workflows/android-ci.yml`
   - 触发：`push`、`pull_request`、`workflow_dispatch`
-  - 环境：Ubuntu + JDK 21 + Android SDK（platforms;android-36、build-tools 34.0.0 / 35.0.0）
-  - 步骤：Gradle Wrapper 校验 → JVM 单测 → `lintRelease` + `assembleRelease` → 上传未签名 Release APK 与失败报告
-- 模拟器/真机回归覆盖首页三频道、分类筛选、搜索、收藏/历史、通知、详情、管理台、深色模式、1.5× 字号、进程重建与离线退出；历史验证记录见 `docs/16-里程碑验证记录.md`。
+  - `build` job：Ubuntu + JDK 21 + Android SDK（platforms;android-36、build-tools 34.0.0 / 35.0.0）→ JVM 单测 → `compileDebugAndroidTestKotlin` → `lintRelease` + `assembleRelease` → 上传未签名 Release APK 与失败报告。
+  - `instrumentation` job：API 35 x86_64 headless 模拟器 + 仓库内合成 mock（`tools/android_mock_server.py`，仅 127.0.0.1:18080）+ `adb reverse` → `connectedDebugAndroidTest` → `tools/verify_android_test_results.py` 校验 JUnit XML（`com.xmsb.app.Wp11AcceptanceTest`，至少 8 条、无失败/错误/跳过）与 logcat（无 `FATAL EXCEPTION` / `ANR in com.xmsb.app`）→ 无论成败上传 instrumentation XML、HTML 报告、logcat、mock/emulator 日志。
+  - `rc-release` job（仅 PR 的 opened/synchronize/reopened）：检出 PR head commit，编译 debug APK 与 Release APK。配置 4 个可选 secrets（`XMSB_RELEASE_STORE_BASE64`/`XMSB_RELEASE_STORE_PASSWORD`/`XMSB_RELEASE_KEY_ALIAS`/`XMSB_RELEASE_KEY_PASSWORD`）时构建正式签名 Release、apksigner 校验并发布预发布 RC；未配置时为 debug 签名可安装诊断 APK + unsigned Release 诊断包（非正式签名 RC）。同仓 PR 自动创建/更新 GitHub Pre-release（tag `android-rc-pr<PR>-<shortsha>`，资产含 APK、`mapping.txt`、`SHA256SUMS`、`apk-verification.json`）；fork PR 仅上传 `android-rc-<tag>` workflow artifact 并说明。
+  - 本地复现命令、覆盖矩阵、未覆盖项与排障说明见 [docs/ci-gate.md](docs/ci-gate.md)。
+- **PR 合并门槛**：所有 CI jobs 成功 **且** CodeRabbit 审查通过、全部审查意见已解决。详见 [docs/ci-gate.md](docs/ci-gate.md)。
+- 功能测试覆盖登录/管理员登录、首页/分类/搜索/详情/收藏、退出与 401 清理、管理台统计与申报清单、Jobs 全生命周期、通知列表/全部已读、个性化设置保存；JVM 单测覆盖 ViewModel 等逻辑。模拟器/真机手工回归历史见 `docs/16-里程碑验证记录.md`；未覆盖项见 `docs/ci-gate.md`。
 
 ## 设计文档
 

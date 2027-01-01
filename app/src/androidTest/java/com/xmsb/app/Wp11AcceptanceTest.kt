@@ -22,31 +22,38 @@ import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.Visibility
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isNotChecked
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xmsb.app.ui.notification.NotificationsActivity
 import com.xmsb.app.ui.login.LoginActivity
 import com.xmsb.app.ui.article.ArticleActivity
 import com.xmsb.app.ui.main.MainActivity
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * WP11 Android acceptance instrumentation tests (Espresso) against the isolated local
- * mock at 10.0.2.2:18080. Synthetic accounts/data only; never production.
+ * WP11 Android acceptance instrumentation tests (Espresso) against the isolated synthetic
+ * mock at 127.0.0.1:18080 via `adb reverse` (or 10.0.2.2:18080 on an emulator).
+ * Synthetic accounts/data only; never production.
  */
 @RunWith(AndroidJUnit4::class)
 class Wp11AcceptanceTest {
@@ -134,6 +141,72 @@ class Wp11AcceptanceTest {
             }
         }
         throw AssertionError("waitForContentDescription id=$id expected=$expected timeout; last=$last")
+    }
+
+    private fun waitForGone(id: Int, timeoutMs: Long = 20_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                onView(withId(id)).check(matches(withEffectiveVisibility(Visibility.GONE)))
+                return
+            } catch (t: Throwable) {
+                last = t.message
+                SystemClock.sleep(250)
+            }
+        }
+        throw AssertionError("waitForGone id=$id timeout; last=$last")
+    }
+
+    private fun waitForChecked(id: Int, checked: Boolean, timeoutMs: Long = 20_000) {
+        val matcher = if (checked) isChecked() else isNotChecked()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                onView(withId(id)).check(matches(matcher))
+                return
+            } catch (t: Throwable) {
+                last = t.message
+                SystemClock.sleep(250)
+            }
+        }
+        throw AssertionError("waitForChecked id=$id expected=$checked timeout; last=$last")
+    }
+
+    /** Reads mock control state from the host; refuses any non-loopback base URL. */
+    private fun mockState(): JSONObject {
+        val base = BuildConfig.API_BASE_URL.removeSuffix("/insight/api/").trimEnd('/')
+        check(base.startsWith("http://127.0.0.1:") || base.startsWith("http://10.0.2.2:")) {
+            "Synthetic mock required; refusing to call $base/__state"
+        }
+        val connection = URL("$base/__state").openConnection() as HttpURLConnection
+        return try {
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 2_000
+            connection.requestMethod = "GET"
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun waitForMockPrefPush(expected: Boolean, timeoutMs: Long = 20_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                val actual = mockState().getJSONObject("prefs").getJSONObject("editor")
+                    .getBoolean("push_enabled")
+                if (actual == expected) return
+                last = "push_enabled=$actual"
+            } catch (t: Throwable) {
+                last = t.message
+            }
+            SystemClock.sleep(250)
+        }
+        throw AssertionError("mock prefs push_enabled != $expected; last=$last")
     }
 
     private fun clickFirstRecyclerItem(): ViewAction = object : ViewAction {
@@ -365,6 +438,48 @@ class Wp11AcceptanceTest {
             assertNull(prefs().getString("auth.token", null))
             assertNull(prefs().getString("auth.user", null))
             assertNull(prefs().getString("search.history", null))
+        }
+    }
+
+    @Test
+    fun notifications_ListAndMarkAllRead() {
+        seedSession(editorToken, editorUserJson)
+        ActivityScenario.launch(NotificationsActivity::class.java).use {
+            waitForText("新项目申报公告", 25_000)
+            waitForText("申报截止提醒", 25_000)
+            waitForContentDescription(R.id.tvReadAll, "全部标为已读，当前 1 条未读", 20_000)
+            onView(withId(R.id.tvReadAll)).perform(click())
+            waitForGone(R.id.tvReadAll, 20_000)
+            waitForText("新项目申报公告", 10_000)
+            assertEquals(editorToken, prefs().getString("auth.token", null))
+        }
+    }
+
+    @Test
+    fun profilePreferences_LoadToggleSavePersists() {
+        seedSession(editorToken, editorUserJson)
+        ActivityScenario.launch<MainActivity>(
+            Intent(context, MainActivity::class.java),
+        ).use {
+            waitForId(R.id.homeTabBar)
+            onView(withId(R.id.navProfile)).perform(click())
+            waitForId(R.id.llRowSoftware)
+            onView(withId(R.id.llRowSoftware)).perform(click())
+            waitForId(R.id.llSoftwarePref)
+            onView(withId(R.id.llSoftwarePref)).perform(click())
+            // Layout default is unchecked; the mock default is push_enabled=true.
+            waitForChecked(R.id.swPush, true, 25_000)
+            waitForText("新一代信息技术", 20_000)
+            onView(withId(R.id.swPush)).perform(scrollTo(), click())
+            onView(withId(R.id.swPush)).check(matches(isNotChecked()))
+            onView(withId(R.id.btnSavePref)).perform(scrollTo(), click())
+            waitForMockPrefPush(false, 25_000)
+            // Leave and re-enter the panel: the saved false must survive a fresh GET.
+            onView(withId(R.id.ivPanelBack)).perform(click())
+            waitForId(R.id.llSoftwarePref, 10_000)
+            onView(withId(R.id.llSoftwarePref)).perform(click())
+            waitForId(R.id.swPush, 20_000)
+            waitForChecked(R.id.swPush, false, 10_000)
         }
     }
 }

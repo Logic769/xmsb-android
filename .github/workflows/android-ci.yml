@@ -3,6 +3,7 @@ name: Android CI
 on:
   push:
   pull_request:
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -22,18 +23,22 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        # 第三方 action 固定到完整 commit SHA（v3 标签指向该提交）
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           # 默认值包含已从 SDK 仓库移除的 'tools'，只装 platform-tools；其余组件在下一步显式安装
           packages: platform-tools
       - name: Install Android SDK components
         run: |
+          set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-36" "build-tools;34.0.0" "build-tools;35.0.0"
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
       - name: JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Compile instrumentation tests
+        run: ./gradlew :app:compileDebugAndroidTestKotlin --no-daemon --stacktrace
       - name: Lint and build unsigned Release
         run: ./gradlew :app:lintRelease :app:assembleRelease --no-daemon --stacktrace
       - name: Upload unsigned Release APK
@@ -53,3 +58,403 @@ jobs:
             app/build/reports/lint-results-release.html
             app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
           if-no-files-found: warn
+
+  instrumentation:
+    name: Instrumentation (API 35 + synthetic mock)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up Android SDK
+        # 第三方 action 固定到完整 commit SHA（v3 标签指向该提交）
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager \
+            "platforms;android-36" \
+            "platforms;android-35" \
+            "build-tools;34.0.0" \
+            "build-tools;35.0.0" \
+            "platform-tools" \
+            "emulator" \
+            "system-images;android-35;google_apis;x86_64"
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+      - name: Create API 35 AVD
+        run: |
+          set -euo pipefail
+          echo "no" | avdmanager create avd \
+            --force \
+            --name xmsb-api35 \
+            --package "system-images;android-35;google_apis;x86_64" \
+            --device "pixel_5"
+          avdmanager list avd
+      - name: Start headless API 35 emulator
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is unavailable; hardware acceleration is required for the API 35 emulator"
+            exit 1
+          fi
+          nohup "$ANDROID_HOME/emulator/emulator" -avd xmsb-api35 \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -camera-back none -camera-front none \
+            -memory 2048 -cores 2 > emulator.log 2>&1 &
+          echo $! > emulator.pid
+          timeout 120 adb wait-for-device
+          booted=""
+          for i in $(seq 1 210); do
+            booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$booted" = "1" ]; then
+              break
+            fi
+            if [ "$i" -eq 210 ]; then
+              echo "::error::emulator did not finish booting within 420s"
+              cat emulator.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          for i in $(seq 1 60); do
+            if adb shell pm path android >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "::error::package manager did not become ready"
+              exit 1
+            fi
+            sleep 1
+          done
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell svc power stayon true
+          adb shell wm dismiss-keyguard || true
+          adb shell input keyevent 82 || true
+          adb reverse tcp:18080 tcp:18080
+          echo "Emulator ready: Android $(adb shell getprop ro.build.version.release | tr -d '\r') / $(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+      - name: Start synthetic mock server
+        run: |
+          set -euo pipefail
+          nohup python3 tools/android_mock_server.py > mock-server.log 2>&1 &
+          echo $! > mock-server.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/__state >/dev/null 2>&1; then
+              echo "Mock server ready on 127.0.0.1:18080"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::synthetic mock server did not become ready"
+          cat mock-server.log || true
+          exit 1
+      - name: Prepare device for instrumentation
+        run: |
+          set -euo pipefail
+          adb reverse tcp:18080 tcp:18080
+          adb logcat -c
+          adb devices -l
+      - name: Run connected instrumentation tests
+        id: connected
+        run: |
+          set -uo pipefail
+          set +e
+          ./gradlew :app:connectedDebugAndroidTest \
+            "-Pxmsb.apiBaseUrl=http://127.0.0.1:18080/insight/api/" \
+            --no-daemon --stacktrace 2>&1 | tee instrumentation-gradle.log
+          gradle_rc=${PIPESTATUS[0]}
+          set -e
+          echo "gradle_rc=${gradle_rc}" >> "$GITHUB_OUTPUT"
+          adb logcat -d -v threadtime > logcat-connected.txt 2>&1 || true
+          curl -fsS http://127.0.0.1:18080/__state > mock-server-state.json 2>/dev/null || true
+          exit "${gradle_rc}"
+      - name: Verify instrumentation test results
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 tools/verify_android_test_results.py \
+            --results-dir app/build/outputs/androidTest-results/connected/debug \
+            --suite com.xmsb.app.Wp11AcceptanceTest \
+            --min-tests 8 \
+            --logcat logcat-connected.txt
+      - name: Upload instrumentation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumentation-results
+          path: |
+            app/build/outputs/androidTest-results/
+            app/build/reports/androidTests/
+            instrumentation-gradle.log
+            logcat-connected.txt
+            mock-server.log
+            mock-server-state.json
+            emulator.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Stop emulator and mock server
+        if: always()
+        run: |
+          set +e
+          adb emu kill >/dev/null 2>&1 || true
+          if [ -f mock-server.pid ]; then
+            kill "$(cat mock-server.pid)" 2>/dev/null || true
+          fi
+          if [ -f emulator.pid ]; then
+            kill "$(cat emulator.pid)" 2>/dev/null || true
+          fi
+
+  rc-release:
+    name: PR RC build & prerelease
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Compute RC identity
+        id: meta
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_NUMBER:-}" ] || [ -z "${HEAD_SHA:-}" ]; then
+            echo "::error::missing pull_request metadata"
+            exit 1
+          fi
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          TAG="android-rc-pr${PR_NUMBER}-${SHORT_SHA}"
+          if [ "$HEAD_REPO" = "$BASE_REPO" ]; then
+            CAN_PUBLISH="true"
+            PUBLISH_NOTE="same-repository PR: preview release is created/updated with GITHUB_TOKEN"
+          else
+            CAN_PUBLISH="false"
+            PUBLISH_NOTE="fork PR ($HEAD_REPO -> $BASE_REPO): GITHUB_TOKEN is read-only and secrets are unavailable; artifacts are still built and uploaded, pre-release publishing is skipped"
+          fi
+          {
+            echo "tag=$TAG"
+            echo "short_sha=$SHORT_SHA"
+            echo "head_sha=$HEAD_SHA"
+            echo "pr_number=$PR_NUMBER"
+            echo "can_publish=$CAN_PUBLISH"
+            echo "publish_note=$PUBLISH_NOTE"
+          } >> "$GITHUB_OUTPUT"
+          echo "RC identity: $TAG (can_publish=$CAN_PUBLISH)"
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up Android SDK
+        # 第三方 action 固定到完整 commit SHA（v3 标签指向该提交）
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+      - name: Build debug and Release RC APKs
+        id: build_rc
+        env:
+          # 缺失时均为空字符串；四项全空 -> unsigned 诊断 RC，部分配置 -> 明确失败
+          XMSB_RELEASE_STORE_BASE64: ${{ secrets.XMSB_RELEASE_STORE_BASE64 }}
+          XMSB_RELEASE_STORE_PASSWORD: ${{ secrets.XMSB_RELEASE_STORE_PASSWORD }}
+          XMSB_RELEASE_KEY_ALIAS: ${{ secrets.XMSB_RELEASE_KEY_ALIAS }}
+          XMSB_RELEASE_KEY_PASSWORD: ${{ secrets.XMSB_RELEASE_KEY_PASSWORD }}
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          DIST="$PWD/dist"
+          mkdir -p "$DIST"
+          MODE="unsigned-diagnostic"
+          any_secret=""
+          for name in XMSB_RELEASE_STORE_BASE64 XMSB_RELEASE_STORE_PASSWORD XMSB_RELEASE_KEY_ALIAS XMSB_RELEASE_KEY_PASSWORD; do
+            if [ -n "${!name:-}" ]; then
+              any_secret="yes"
+            fi
+          done
+          if [ -n "$any_secret" ]; then
+            missing=""
+            for name in XMSB_RELEASE_STORE_BASE64 XMSB_RELEASE_STORE_PASSWORD XMSB_RELEASE_KEY_ALIAS XMSB_RELEASE_KEY_PASSWORD; do
+              if [ -z "${!name:-}" ]; then
+                missing="$missing $name"
+              fi
+            done
+            if [ -n "$missing" ]; then
+              echo "::error::Incomplete release signing secrets; missing:$missing"
+              exit 1
+            fi
+            STORE="$RUNNER_TEMP/xmsb-release.keystore"
+            printf '%s' "$XMSB_RELEASE_STORE_BASE64" | base64 -d > "$STORE"
+            chmod 600 "$STORE"
+            if [ ! -s "$STORE" ]; then
+              echo "::error::decoded release keystore is empty"
+              exit 1
+            fi
+            GRADLE_PROPS="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+            mkdir -p "$(dirname "$GRADLE_PROPS")"
+            {
+              echo "xmsb.releaseStoreFile=$STORE"
+              echo "xmsb.releaseStorePassword=$XMSB_RELEASE_STORE_PASSWORD"
+              echo "xmsb.releaseKeyAlias=$XMSB_RELEASE_KEY_ALIAS"
+              echo "xmsb.releaseKeyPassword=$XMSB_RELEASE_KEY_PASSWORD"
+            } >> "$GRADLE_PROPS"
+            chmod 600 "$GRADLE_PROPS"
+            MODE="signed-release"
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee rc-build.log
+          cp app/build/outputs/apk/debug/app-debug.apk "$DIST/xmsb-android-debug-${RC_TAG}.apk"
+          if [ "$MODE" = "signed-release" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "$DIST/xmsb-android-release-signed-${RC_TAG}.apk"
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "$DIST/xmsb-android-release-unsigned-${RC_TAG}.apk"
+          fi
+          cp app/build/outputs/mapping/release/mapping.txt "$DIST/mapping.txt"
+      - name: Verify APKs and generate RC metadata
+        env:
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          python3 tools/write_rc_verification.py \
+            --dist-dir dist \
+            --mode "${{ steps.build_rc.outputs.mode }}" \
+            --tag "$RC_TAG" \
+            --pr-number "$PR_NUMBER" \
+            --head-sha "$HEAD_SHA" \
+            --run-id "$RUN_ID" \
+            --run-url "$RUN_URL" \
+            --repository "$REPOSITORY" \
+            --apksigner "$APKSIGNER"
+      - name: Generate RC release notes
+        env:
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RC_MODE: ${{ steps.build_rc.outputs.mode }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Android RC built automatically for PR #${PR_NUMBER}."
+            echo ""
+            echo "- RC tag: \`${RC_TAG}\`"
+            echo "- Head commit: \`${HEAD_SHA}\`"
+            echo "- Workflow run: ${RUN_URL}"
+            echo "- Workflow artifact: \`android-rc-${RC_TAG}\`"
+            echo ""
+            if [ "$RC_MODE" = "signed-release" ]; then
+              echo "**Release kind: signed release** — the Release APK is signed with repository-configured secrets and passed \`apksigner\` verification. The debug APK is the debug-signed diagnostic build."
+            else
+              echo "**Release kind: unsigned diagnostic RC (NOT an officially signed release)** — repository Release signing secrets are not configured. Use the debug-signed \`xmsb-android-debug-${RC_TAG}.apk\` for installation testing; \`xmsb-android-release-unsigned-${RC_TAG}.apk\` is an unsigned Release diagnostic build and cannot be installed until signed."
+            fi
+            echo ""
+            echo "## Assets"
+            echo ""
+            echo "- \`xmsb-android-debug-${RC_TAG}.apk\` — debug-signed, installable diagnostic APK"
+            if [ "$RC_MODE" = "signed-release" ]; then
+              echo "- \`xmsb-android-release-signed-${RC_TAG}.apk\` — signed Release APK (apksigner verified)"
+            else
+              echo "- \`xmsb-android-release-unsigned-${RC_TAG}.apk\` — unsigned Release diagnostic APK (not installable)"
+            fi
+            echo "- \`mapping.txt\` — R8/ProGuard mapping for the Release build"
+            echo "- \`SHA256SUMS\` — SHA-256 checksums for the APKs and mapping.txt"
+            echo "- \`apk-verification.json\` — apksigner results and artifact hashes"
+            echo ""
+            echo "This pre-release is tied to the PR head commit and is not a final production release. Merging requires all CI jobs to pass and CodeRabbit review comments to be resolved."
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+      - name: Publish or update GitHub Pre-release
+        if: steps.meta.outputs.can_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+          HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
+          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          export GH_REPO="$REPOSITORY"
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          TITLE="Android RC PR #${PR_NUMBER} (${SHORT_SHA})"
+          if gh release view "$RC_TAG" >/dev/null 2>&1; then
+            gh release edit "$RC_TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md --prerelease
+          else
+            gh release create "$RC_TAG" --target "$HEAD_SHA" --title "$TITLE" --notes-file RELEASE_NOTES.md --prerelease
+          fi
+          gh release upload "$RC_TAG" dist/* --clobber
+          RELEASE_URL="$(gh release view "$RC_TAG" --json url -q .url)"
+          {
+            echo "### Android RC pre-release"
+            echo ""
+            echo "- Tag: \`$RC_TAG\`"
+            echo "- Release: $RELEASE_URL"
+            echo "- Head commit: \`$HEAD_SHA\`"
+            echo "- Mode: ${{ steps.build_rc.outputs.mode }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Note skipped pre-release (fork PR)
+        if: always() && steps.meta.outputs.can_publish != 'true'
+        env:
+          RC_TAG: ${{ steps.meta.outputs.tag }}
+          PUBLISH_NOTE: ${{ steps.meta.outputs.publish_note }}
+        run: |
+          {
+            echo "### Android RC pre-release skipped"
+            echo ""
+            echo "$PUBLISH_NOTE"
+            echo ""
+            echo "RC artifacts for \`$RC_TAG\` remain available in workflow artifact \`android-rc-$RC_TAG\` when the build succeeded."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload RC artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-rc-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/
+            RELEASE_NOTES.md
+            rc-build.log
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Clean up signing material
+        if: always()
+        run: |
+          GRADLE_PROPS="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          if [ -f "$GRADLE_PROPS" ]; then
+            grep -v -E '^xmsb\.release(StoreFile|StorePassword|KeyAlias|KeyPassword)=' "$GRADLE_PROPS" > "$GRADLE_PROPS.tmp" || true
+            mv "$GRADLE_PROPS.tmp" "$GRADLE_PROPS"
+          fi
+          rm -f "$RUNNER_TEMP/xmsb-release.keystore"
