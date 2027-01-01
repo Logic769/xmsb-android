@@ -387,8 +387,9 @@ jobs:
               "-Pxmsb.releaseKeyPassword=$XMSB_RELEASE_KEY_PASSWORD"
             )
           fi
-          # 读取完整输出后脱敏（支持跨行 secret），把已配置的 secret 值替换为 *** 后再写入
-          # stdout 与 rc-build.log；即使 Gradle 在签名失败时把 alias 打进错误信息，artifact 中也不会出现明文。
+          # 分块增量脱敏（保留尾部缓冲以匹配跨块/跨行 secret），把已配置的 secret 值替换为
+          # *** 后立即 flush 到 stdout 与 rc-build.log；即使构建挂起或签名失败，已产生的
+          # 诊断输出也会保留，且 artifact 中不会出现明文 secret。
           set +e
           ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | python3 tools/redact_rc_log.py rc-build.log \
             XMSB_RELEASE_STORE_PASSWORD XMSB_RELEASE_KEY_ALIAS XMSB_RELEASE_KEY_PASSWORD XMSB_RELEASE_STORE_BASE64

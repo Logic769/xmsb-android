@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'redact_rc_log.py'
+sys.path.insert(0, str(SCRIPT.parent))
+from redact_rc_log import redact_stream  # noqa: E402
 
 
 class RedactRcLogTests(unittest.TestCase):
@@ -56,6 +58,24 @@ class RedactRcLogTests(unittest.TestCase):
         self.assertEqual(out, 'before *** after\nplain\n')
         self.assertNotIn('first-part', stdout)
         self.assertNotIn('second-part', stdout)
+
+    def test_emits_incrementally_before_eof_and_handles_secret_split_across_chunks(self) -> None:
+        emitted: list[str] = []
+        secret = 'first-part\nsecond-part'
+
+        def chunks():
+            yield 'prefix ' + 'x' * 50 + 'first-'
+            # 已处理的安全前缀必须在输入结束前输出。
+            self.assertTrue(''.join(emitted).startswith('prefix '))
+            yield 'part\nsecond-part suffix ' + 'y' * 50
+            self.assertNotIn('second-part', ''.join(emitted))
+
+        redact_stream(chunks(), emitted.append, [secret])
+        joined = ''.join(emitted)
+        self.assertNotIn(secret, joined)
+        self.assertNotIn('second-part', joined)
+        self.assertIn('*** suffix ', joined)
+        self.assertEqual(joined.count('***'), 1)
 
 
 if __name__ == '__main__':
