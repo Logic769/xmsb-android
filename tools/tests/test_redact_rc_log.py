@@ -35,7 +35,8 @@ class RedactRcLogTests(unittest.TestCase):
             self.assertNotIn(secret, stdout)
         self.assertIn('alias=*** password=*** base64=***', out)
         self.assertIn('ok line', out)
-        self.assertEqual(out, stdout)
+        # Windows 子进程 stdout 文本模式可能把 LF 写成 CRLF；文件按原字节写入 LF。
+        self.assertEqual(out, stdout.replace('\r\n', '\n'))
 
     def test_longer_secret_replaced_first_and_no_secret_env_is_noop(self) -> None:
         text = 'secret-very-long-value and secret\n'
