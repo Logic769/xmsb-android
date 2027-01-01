@@ -183,6 +183,19 @@ jobs:
         run: |
           set -euo pipefail
           adb reverse tcp:18080 tcp:18080
+          # 新 AVD 可能停留在锁屏/首次启动向导，Espresso 需要窗口焦点；先唤醒并解除锁屏。
+          adb shell input keyevent KEYCODE_WAKEUP || true
+          adb shell wm dismiss-keyguard || true
+          adb shell locksettings set-disabled true || true
+          adb shell settings put secure user_setup_complete 1 || true
+          adb shell settings put global device_provisioned 1 || true
+          adb shell input keyevent 82 || true
+          adb shell input swipe 540 1800 540 600 || true
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME || true
+          sleep 2
+          adb shell input keyevent KEYCODE_WAKEUP || true
+          adb shell wm dismiss-keyguard || true
+          adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
           adb logcat -c
           adb devices -l
       - name: Run connected instrumentation tests
