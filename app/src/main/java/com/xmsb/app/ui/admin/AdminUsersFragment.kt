@@ -25,7 +25,7 @@ import java.util.Locale
 
 /**
  * 账号管理（M6 第二批可写）：
- * - 顶部「共 N 个账号 + 新增账号」，空/错态也可进入新增；q/角色/状态草稿 + 查询回第 1 页；10 条/页；
+ * - 顶部「共 N 个账号 + 新增账号」，仅成功空列表可进入新增；刷新失败/加载中禁用；q/角色/状态草稿 + 查询回第 1 页；10 条/页；
  * - 卡片操作：切换角色（单选 -> PATCH {role}）、启用/禁用（PATCH {status}）、重置密码（确认 -> reset-password -> 一次性临时密码弹窗）；
  * - 管理员不能重置自己的密码：用 App.container.authRepository.currentUser()?.id 判断，自身卡片隐藏「重置密码」（VM 亦有兜底）；
  * - 成功/失败/临时密码均为 VM 的一次性事件（SharedFlow）：成功 Toast + 刷新；临时密码只弹一次弹窗。
@@ -97,8 +97,8 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
         b.btnNext.setOnClickListener { viewModel.nextPage() }
         b.btnRetry.setOnClickListener { viewModel.retry() }
         b.btnStaleRefresh.setOnClickListener { viewModel.refresh() }
-        b.btnAddUser.setOnClickListener { openCreateSheet() }
-        b.btnStateAddUser.setOnClickListener { openCreateSheet() }
+        b.btnAddUser.setOnClickListener { if (canWrite()) openCreateSheet() }
+        b.btnStateAddUser.setOnClickListener { if (canWrite()) openCreateSheet() }
 
         stateJob = viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -192,8 +192,15 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
 
     // ---- 新增账号（UserCreateSheet） ----
 
+    /** 与 VM 写条件一致：!loading && !stale && !accessBlocked.blocked。 */
+    private fun canWrite(): Boolean {
+        val state = viewModel.state.value
+        return !state.loading && !state.stale && !state.accessBlocked.blocked
+    }
+
     private fun openCreateSheet() {
         if (!isAdded) return
+        if (!canWrite()) return
         val ctx = context ?: return
         createSheet?.dismiss()
         val sheet = UserCreateSheet(
@@ -291,29 +298,32 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
 
     private fun render(state: AdminUsersViewModel.UiState) {
         val b = _binding ?: return
-        val stale = state.error != null && state.items.isNotEmpty()
-        b.btnStaleRefresh.visibility = if (stale) View.VISIBLE else View.GONE
-        b.tvUsersCount.text = if (stale) {
+        val hasCached = state.items.isNotEmpty()
+        val staleWithCache = state.stale && hasCached
+        b.btnStaleRefresh.visibility = if (staleWithCache) View.VISIBLE else View.GONE
+        b.tvUsersCount.text = if (staleWithCache) {
             "共 ${state.items.size} 个账号 · 更新失败，当前显示上次结果（请刷新成功后再操作）"
         } else {
             "共 ${state.total} 个账号"
         }
         if (state.accessBlocked.blocked) {
             val access = state.accessBlocked
-            adapter?.submit(emptyList(), emptySet())
+            adapter?.submit(emptyList(), emptySet(), readOnly = true)
             b.btnAddUser.isEnabled = false
             b.btnAddUser.alpha = 0.4f
             b.btnQuery.isEnabled = false
             b.btnQuery.alpha = 0.4f
+            b.btnStaleRefresh.visibility = View.GONE
             showState(b, access.title(), access.message(), showRetry = false, showAdd = false)
             b.llPager.visibility = View.GONE
             val msg = "${access.title()}，${access.message()}"
             if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
             return
         }
-        // 写保护以 ViewModel 的 stale 为准：刷新成功清除 stale 前不恢复新增入口
-        b.btnAddUser.isEnabled = !state.stale
-        b.btnAddUser.alpha = if (state.stale) 0.4f else 1f
+        // 写保护以 ViewModel 的 loading/stale 为准：刷新成功前不恢复新增入口
+        val canWrite = !state.loading && !state.stale && !state.accessBlocked.blocked
+        b.btnAddUser.isEnabled = canWrite
+        b.btnAddUser.alpha = if (canWrite) 1f else 0.4f
         b.btnQuery.isEnabled = true
         b.btnQuery.alpha = 1f
         if (b.etQuery.text?.toString() != state.draftQuery) {
@@ -324,15 +334,16 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
         val statusLabel = AdminText.STATUS_OPTIONS.firstOrNull { it.first == state.draftStatus }?.second ?: "全部"
         b.tvFilterRole.text = "角色：$roleLabel"
         b.tvFilterStatus.text = "状态：$statusLabel"
-        adapter?.submit(state.items, state.inFlight)
+        adapter?.submit(state.items, state.inFlight, readOnly = !canWrite)
 
         when {
-            state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
-            stale -> {
+            staleWithCache -> {
                 b.llState.visibility = View.GONE
                 b.rvUsers.visibility = View.VISIBLE
             }
-            state.error != null -> showState(b, "加载账号失败", state.error, showRetry = true, showAdd = true)
+            state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
+            state.stale -> showState(b, "加载账号失败", state.error ?: "请刷新后重试", showRetry = true, showAdd = false)
+            state.error != null -> showState(b, "加载账号失败", state.error, showRetry = true, showAdd = false)
             state.items.isEmpty() -> {
                 val filtered = state.appliedQuery.isNotBlank() ||
                     state.appliedRole != null || state.appliedStatus != null
@@ -350,7 +361,7 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
             }
         }
 
-        val showPager = !state.loading && state.error == null && state.total > 0
+        val showPager = !state.loading && !state.stale && state.error == null && state.total > 0
         b.llPager.visibility = if (showPager) View.VISIBLE else View.GONE
         if (showPager) {
             val pages = AdminUsersViewModel.totalPages(state.total)
