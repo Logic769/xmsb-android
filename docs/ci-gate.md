@@ -12,7 +12,7 @@
 其他约束：
 
 - 触发条件：`push`、`pull_request`、`workflow_dispatch`；fork PR 同样运行，不需要仓库 secrets。
-- CI 只构建**未签名** Release APK 作为编译产物；正式 Release 签名不在 CI 中执行（签名材料不得进入仓库或日志）。
+- `build` 与 `instrumentation` job 只构建**未签名** Release APK；`rc-release` 默认产出 debug 可安装诊断包 + unsigned Release 诊断包，仅当四项 `XMSB_RELEASE_*` secrets 齐全且为同仓 PR 时才解码 keystore、构建并校验签名 Release（签名材料只存在于 runner 临时目录与 secrets，不得进入仓库或日志）。
 - CI 与本地 instrumentation 测试只连接合成 mock，不访问生产环境，也不发起真实 LLM/付费调用。
 - 无失败重试例外：功能测试失败、XML 校验失败或 logcat 出现应用崩溃/ANR 时 job 直接失败，必须修复后重新运行。
 

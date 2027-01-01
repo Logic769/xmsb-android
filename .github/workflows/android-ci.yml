@@ -354,19 +354,25 @@ jobs:
               echo "::error::decoded release keystore is empty"
               exit 1
             fi
-            GRADLE_PROPS="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-            mkdir -p "$(dirname "$GRADLE_PROPS")"
-            {
-              echo "xmsb.releaseStoreFile=$STORE"
-              echo "xmsb.releaseStorePassword=$XMSB_RELEASE_STORE_PASSWORD"
-              echo "xmsb.releaseKeyAlias=$XMSB_RELEASE_KEY_ALIAS"
-              echo "xmsb.releaseKeyPassword=$XMSB_RELEASE_KEY_PASSWORD"
-            } >> "$GRADLE_PROPS"
-            chmod 600 "$GRADLE_PROPS"
+            # 不把密码写入 gradle.properties（Java properties 转义会吞掉反斜杠/前导空白）；
+            # 改用 Gradle 命令行 -P 数组参数传递，先校验 keystore 口令可解。
+            if ! keytool -list -keystore "$STORE" -storepass "$XMSB_RELEASE_STORE_PASSWORD" >/dev/null 2>&1; then
+              echo "::error::release keystore password verification failed"
+              exit 1
+            fi
             MODE="signed-release"
           fi
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
-          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee rc-build.log
+          GRADLE_ARGS=(:app:assembleDebug :app:assembleRelease --no-daemon --stacktrace)
+          if [ "$MODE" = "signed-release" ]; then
+            GRADLE_ARGS+=(
+              "-Pxmsb.releaseStoreFile=$STORE"
+              "-Pxmsb.releaseStorePassword=$XMSB_RELEASE_STORE_PASSWORD"
+              "-Pxmsb.releaseKeyAlias=$XMSB_RELEASE_KEY_ALIAS"
+              "-Pxmsb.releaseKeyPassword=$XMSB_RELEASE_KEY_PASSWORD"
+            )
+          fi
+          ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | tee rc-build.log
           cp app/build/outputs/apk/debug/app-debug.apk "$DIST/xmsb-android-debug-${RC_TAG}.apk"
           if [ "$MODE" = "signed-release" ]; then
             cp app/build/outputs/apk/release/app-release.apk "$DIST/xmsb-android-release-signed-${RC_TAG}.apk"
@@ -492,9 +498,4 @@ jobs:
       - name: Clean up signing material
         if: always()
         run: |
-          GRADLE_PROPS="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-          if [ -f "$GRADLE_PROPS" ]; then
-            grep -v -E '^xmsb\.release(StoreFile|StorePassword|KeyAlias|KeyPassword)=' "$GRADLE_PROPS" > "$GRADLE_PROPS.tmp" || true
-            mv "$GRADLE_PROPS.tmp" "$GRADLE_PROPS"
-          fi
           rm -f "$RUNNER_TEMP/xmsb-release.keystore"
