@@ -8,10 +8,11 @@ longer one), emission waits for more input until the ambiguity resolves or EOF.
 """
 from __future__ import annotations
 
+import codecs
 import os
 import sys
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import BinaryIO, Callable, Iterable, Iterator
 
 
 def _pending_prefix_start(buf: str, secrets: list[str]) -> int:
@@ -76,19 +77,72 @@ def redact_stream(chunks: Iterable[str], emit: Callable[[str], None], secrets: I
     flush(True)
 
 
+def decoded_pipe_chunks(stream: BinaryIO) -> Iterator[str]:
+    """Yield decoded text as soon as bytes arrive, without waiting for EOF.
+
+    read1() returns from the underlying pipe once any data is available (or on
+    EOF), unlike read(n) which blocks until n bytes or EOF. A single incremental
+    UTF-8 decoder preserves multibyte characters split across reads.
+    """
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    while True:
+        block = stream.read1(65536)
+        if not block:
+            break
+        text = decoder.decode(block, final=False)
+        if text:
+            yield text
+    tail = decoder.decode(b'', final=True)
+    if tail:
+        yield tail
+
+
+class _DownstreamClosed(Exception):
+    pass
+
+
+def _silence_stdout() -> None:
+    """Redirect fd 1 to devnull so interpreter shutdown cannot print a traceback."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, sys.stdout.fileno())
+        finally:
+            os.close(devnull)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print('usage: redact_rc_log.py OUT_PATH [ENV_NAME ...]', file=sys.stderr)
         return 2
     out_path = Path(sys.argv[1])
     secrets = [os.environ.get(name, '') for name in sys.argv[2:]]
-    with out_path.open('w', encoding='utf-8', errors='replace', newline='') as fh:
-        def emit(text: str) -> None:
-            fh.write(text)
-            fh.flush()
-            sys.stdout.write(text)
-            sys.stdout.flush()
-        redact_stream(iter(lambda: sys.stdin.read(65536), ''), emit, secrets)
+    try:
+        with out_path.open('w', encoding='utf-8', errors='replace', newline='') as fh:
+            stdout = sys.stdout.buffer
+
+            def emit(text: str) -> None:
+                fh.write(text)
+                fh.flush()
+                try:
+                    stdout.write(text.encode('utf-8'))
+                    stdout.flush()
+                except (BrokenPipeError, OSError) as exc:
+                    raise _DownstreamClosed() from exc
+
+            redact_stream(decoded_pipe_chunks(sys.stdin.buffer), emit, secrets)
+    except _DownstreamClosed:
+        _silence_stdout()
+        print('redact_rc_log: downstream closed; stopping without echoing buffered input', file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f'redact_rc_log: output error ({type(exc).__name__})', file=sys.stderr)
+        return 1
+    except Exception as exc:  # never echo secret values or buffered input
+        print(f'redact_rc_log: failed ({type(exc).__name__})', file=sys.stderr)
+        return 1
     return 0
 
 
