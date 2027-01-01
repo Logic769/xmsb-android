@@ -360,6 +360,10 @@ jobs:
               echo "::error::release keystore password verification failed"
               exit 1
             fi
+            if ! keytool -list -keystore "$STORE" -storepass "$XMSB_RELEASE_STORE_PASSWORD" -alias "$XMSB_RELEASE_KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::release key alias verification failed"
+              exit 1
+            fi
             MODE="signed-release"
           fi
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
@@ -372,7 +376,15 @@ jobs:
               "-Pxmsb.releaseKeyPassword=$XMSB_RELEASE_KEY_PASSWORD"
             )
           fi
-          ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | tee rc-build.log
+          # 流式脱敏：把已配置的 secret 值替换为 *** 后再写入 stdout 与 rc-build.log，
+          # 即使 Gradle 在签名失败时把 alias 打进错误信息，artifact 中也不会出现明文。
+          set +e
+          ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | python3 tools/redact_rc_log.py rc-build.log \
+            XMSB_RELEASE_STORE_PASSWORD XMSB_RELEASE_KEY_ALIAS XMSB_RELEASE_KEY_PASSWORD XMSB_RELEASE_STORE_BASE64
+          pipe_status=("${PIPESTATUS[@]}")
+          set -e
+          if [ "${pipe_status[0]:-1}" -ne 0 ]; then exit "${pipe_status[0]}"; fi
+          if [ "${pipe_status[1]:-1}" -ne 0 ]; then exit "${pipe_status[1]}"; fi
           cp app/build/outputs/apk/debug/app-debug.apk "$DIST/xmsb-android-debug-${RC_TAG}.apk"
           if [ "$MODE" = "signed-release" ]; then
             cp app/build/outputs/apk/release/app-release.apk "$DIST/xmsb-android-release-signed-${RC_TAG}.apk"

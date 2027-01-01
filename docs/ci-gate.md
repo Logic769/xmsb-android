@@ -75,7 +75,7 @@
 
 - **四项都配置（`signed-release`）**：先用 `keytool -list` 校验 keystore 口令，再通过 Gradle `-Pxmsb.release*` 命令行参数传入四项属性（不写入 `gradle.properties`，也不写入仓库/日志），构建 signed `app-release.apk`，复制为 `xmsb-android-release-signed-<tag>.apk`，并运行 `apksigner verify --verbose --print-certs`；校验失败则 job 失败。job 末尾仅清理 `$RUNNER_TEMP` 下的临时 keystore 文件。
 - **四项都未配置（`unsigned-diagnostic`，默认 / fork PR）**：构建 `app-debug.apk` 与 `app-release-unsigned.apk`，复制为 `xmsb-android-debug-<tag>.apk` 与 `xmsb-android-release-unsigned-<tag>.apk`。只有 debug APK 可安装；unsigned Release 经 apksigner 校验按预期失败，仅作诊断。Release notes、`apk-verification.json`（`official_signed_release: false`）和文件名都明确标注“非正式签名 RC”，不得宣称为正式签名发布包。
-- 任何 secret 值都不会输出到日志或写入产物；`apk-verification.json` 只包含公开的证书 DN/指纹、apksigner 结果与产物哈希。
+- 工作流不会主动打印 secret 值；`rc-build.log` 与终端输出经 `tools/redact_rc_log.py` 将所有已配置的 secret 值替换为 `***` 后再落盘/输出（GitHub Actions 同时对 job 日志中的 secrets 自动掩码）；构建前先用 `keytool -list` 校验 keystore 口令与 key alias，失败时不打印口令/alias。`apk-verification.json` 只包含公开的证书 DN/指纹、apksigner 结果与产物哈希。
 
 配置示例（不提交值）：
 
