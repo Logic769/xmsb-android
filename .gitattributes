@@ -1,0 +1,3 @@
+# Frozen cross-repo contracts must keep exact LF bytes (hash manifests)
+app/src/test/resources/contract/** -text
+app/src/test/resources/contract-v2/** -text

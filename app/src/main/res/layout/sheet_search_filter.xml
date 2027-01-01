@@ -178,7 +178,7 @@
                     android:layout_height="wrap_content"
                     android:button="@drawable/checkbox_selector"
                     android:buttonTint="@null"
-                    android:minHeight="32dp"
+                    android:minHeight="48dp"
                     android:text="仅看高价值"
                     android:textColor="@color/core_text"
                     android:textSize="12sp" />

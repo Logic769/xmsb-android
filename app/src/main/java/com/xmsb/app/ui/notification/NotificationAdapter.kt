@@ -27,8 +27,15 @@ class NotificationAdapter(
         list: List<NotificationItem>,
         pendingIds: Set<Long> = emptySet(),
         failures: Map<Long, String> = emptyMap(),
+        onCommitted: (() -> Unit)? = null,
     ) {
-        submitList(list.map { Row(it, it.id in pendingIds, failures[it.id]) })
+        val rows = list.map { Row(it, it.id in pendingIds, failures[it.id]) }
+        // 提交完成回调在 diff 结果真正应用到适配器后触发，用于需要等待列表落地的恢复逻辑
+        if (onCommitted == null) {
+            submitList(rows)
+        } else {
+            submitList(rows, Runnable { onCommitted() })
+        }
     }
 
     class VH(val b: ItemNotificationBinding) : RecyclerView.ViewHolder(b.root)

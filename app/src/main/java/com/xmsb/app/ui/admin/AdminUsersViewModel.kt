@@ -71,6 +71,8 @@ class AdminUsersViewModel(
         val appliedStatus: String? = null,
         val inFlight: Set<String> = emptySet(),
         val accessBlocked: AdminAccess = AdminAccess.NONE,
+        /** 查询失败但保留旧列表：写操作必须先刷新成功对账。 */
+        val stale: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -181,16 +183,19 @@ class AdminUsersViewModel(
                                 items = pg.items,
                                 total = pg.total,
                                 page = page,
+                                stale = false,
                             )
                         }
                     }
                 },
                 onFailure = { e ->
                     when (val failure = e.toAdminFailure("加载账号失败")) {
-                        is AdminFailure.Message -> _state.update { it.copy(loading = false, error = failure.text) }
+                        is AdminFailure.Message -> _state.update {
+                            it.copy(loading = false, error = failure.text, stale = it.items.isNotEmpty())
+                        }
                         else -> {
                             val access = failure.toAdminAccess()
-                            _state.update { it.copy(loading = false, error = null, accessBlocked = access) }
+                            _state.update { it.copy(loading = false, error = null, accessBlocked = access, stale = false) }
                             _events.trySend(AdminUsersEvent.AccessBlocked(access))
                         }
                     }
@@ -204,6 +209,10 @@ class AdminUsersViewModel(
     /** 角色切换：PATCH {role}；角色未变化直接忽略。 */
     fun changeRole(user: User, role: String) {
         if (_state.value.accessBlocked.blocked) return
+        if (_state.value.stale) {
+            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
+            return
+        }
         val target = role.trim().lowercase(Locale.ROOT)
         if (target != ROLE_ADMIN && target != ROLE_USER) return
         if (target == user.role.trim().lowercase(Locale.ROOT)) return
@@ -227,6 +236,10 @@ class AdminUsersViewModel(
     /** 启用/禁用：PATCH {status}（active <-> disabled）。 */
     fun toggleStatus(user: User) {
         if (_state.value.accessBlocked.blocked) return
+        if (_state.value.stale) {
+            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
+            return
+        }
         val active = user.status.trim().lowercase(Locale.ROOT) == STATUS_ACTIVE
         val target = if (active) STATUS_DISABLED else STATUS_ACTIVE
         val key = statusKey(user.id)
@@ -251,6 +264,10 @@ class AdminUsersViewModel(
     /** 重置密码：禁止重置当前登录管理员自己；成功后刷新、Toast，并把一次性临时密码作为事件交给 UI。 */
     fun resetPassword(user: User) {
         if (_state.value.accessBlocked.blocked) return
+        if (_state.value.stale) {
+            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
+            return
+        }
         if (user.id == selfUserId) {
             _events.trySend(AdminUsersEvent.ActionError("不能重置当前登录账号的密码"))
             return
@@ -287,6 +304,7 @@ class AdminUsersViewModel(
     internal fun submitCreateUser(form: AdminUserForm): String? {
         val blocked = _state.value.accessBlocked
         if (blocked.blocked) return blocked.message()
+        if (_state.value.stale) return STALE_WRITE_MESSAGE
         val check = AdminWriteRules.checkUser(form)
         if (check is UserFormCheck.Invalid) return check.message
         val value = (check as UserFormCheck.Valid).value
@@ -379,6 +397,7 @@ class AdminUsersViewModel(
     }
 
     companion object {
+        const val STALE_WRITE_MESSAGE = "当前显示的是旧数据，请先刷新成功后再操作"
         const val PAGE_SIZE = 10
         const val ROLE_ADMIN = "admin"
         const val ROLE_USER = "user"

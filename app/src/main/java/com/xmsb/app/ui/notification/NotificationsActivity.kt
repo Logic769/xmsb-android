@@ -25,6 +25,21 @@ import com.xmsb.app.util.NetworkWatcher
 import kotlinx.coroutines.launch
 
 /**
+ * 列表滚动位置恢复门闩：只有适配器确认非空列表已应用后才消费一次恢复机会。
+ * 进程重建后先提交空列表、再提交网络列表时，空列表的提交不会提前清掉待恢复状态。
+ */
+internal class NotificationScrollRestore {
+    private var restored = false
+    val isRestored: Boolean get() = restored
+
+    fun onListCommitted(appliedCount: Int, scrollPosition: Int, scrollTo: (Int) -> Unit) {
+        if (restored || appliedCount <= 0) return
+        restored = true
+        if (scrollPosition > 0) scrollTo(scrollPosition)
+    }
+}
+
+/**
  * 消息中心（M5，顶栏铃铛进入）：
  * - 原生顶栏：返回 / 消息通知 / 全部已读
  * - 下拉刷新 + 进入/回到前台刷新；未读红点 + 加粗标题；点一条 → 乐观已读并打开公告详情
@@ -45,6 +60,7 @@ class NotificationsActivity : AppCompatActivity() {
     private val stateAnnouncer = UiAnnouncer()
     private val emptyStateAnnouncer = UiAnnouncer()
     private var networkWatcher: NetworkWatcher? = null
+    private val scrollRestore = NotificationScrollRestore()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +82,12 @@ class NotificationsActivity : AppCompatActivity() {
         binding.rvList.layoutManager = LinearLayoutManager(this)
         binding.rvList.adapter = adapter
         binding.rvList.itemAnimator = null
+        binding.rvList.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                viewModel.setScrollPosition(lm.findFirstVisibleItemPosition().coerceAtLeast(0))
+            }
+        })
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -151,7 +173,16 @@ class NotificationsActivity : AppCompatActivity() {
     private fun render(state: NotificationsViewModel.UiState) {
         val b = binding
         b.swipeRefresh.isRefreshing = state.refreshing
-        adapter.submit(state.items, state.pendingReadIds, state.readFailures)
+        if (!scrollRestore.isRestored && state.items.isNotEmpty()) {
+            // 仅在适配器确认非空列表已应用后消费恢复机会；空列表/未应用前的布局不会清掉待恢复状态
+            adapter.submit(state.items, state.pendingReadIds, state.readFailures) {
+                scrollRestore.onListCommitted(adapter.itemCount, viewModel.state.value.scrollPosition) { position ->
+                    (b.rvList.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(position, 0)
+                }
+            }
+        } else {
+            adapter.submit(state.items, state.pendingReadIds, state.readFailures)
+        }
 
         val empty = state.items.isEmpty()
         b.llState.visibility = if (empty) View.VISIBLE else View.GONE

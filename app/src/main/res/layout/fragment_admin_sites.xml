@@ -26,6 +26,24 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/btnStaleRefresh"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_btn_outline"
+            android:clickable="true"
+            android:contentDescription="刷新站点列表"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="48dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="刷新"
+            android:textColor="@color/ithome_red"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btnAddSite"
             android:layout_width="wrap_content"
             android:layout_height="32dp"

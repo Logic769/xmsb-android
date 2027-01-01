@@ -1,6 +1,7 @@
 package com.xmsb.app.ui.admin
 
 import android.os.Bundle
+import android.content.DialogInterface
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -68,6 +69,7 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
         b.rvSites.adapter = sitesAdapter
         b.rvSites.itemAnimator = null
         b.btnRetry.setOnClickListener { viewModel.refresh() }
+        b.btnStaleRefresh.setOnClickListener { viewModel.refresh() }
         b.btnAddSite.setOnClickListener { openSiteSheet(null) }
         b.btnStateAdd.setOnClickListener { openSiteSheet(null) }
 
@@ -89,7 +91,13 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
 
     private fun render(state: AdminSitesViewModel.UiState) {
         val b = _binding ?: return
-        b.tvSitesCount.text = "共 ${state.total} 个站点"
+        val stale = state.error != null && state.sites.isNotEmpty()
+        b.btnStaleRefresh.visibility = if (stale) View.VISIBLE else View.GONE
+        b.tvSitesCount.text = if (stale) {
+            "共 ${state.sites.size} 个站点 · 更新失败，当前显示上次结果（请刷新成功后再操作）"
+        } else {
+            "共 ${state.total} 个站点"
+        }
         adapter?.submit(state.sites, state.inFlight)
         if (state.accessBlocked.blocked) {
             val access = state.accessBlocked
@@ -100,10 +108,15 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
             if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
             return
         }
-        b.btnAddSite.isEnabled = true
-        b.btnAddSite.alpha = 1f
+        // 写保护以 ViewModel 的 stale 为准：刷新成功清除 stale 前不恢复新增入口
+        b.btnAddSite.isEnabled = !state.stale
+        b.btnAddSite.alpha = if (state.stale) 0.4f else 1f
         when {
             state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
+            stale -> {
+                b.llState.visibility = View.GONE
+                b.rvSites.visibility = View.VISIBLE
+            }
             state.error != null -> showState(b, "加载站点失败", state.error, showRetry = true, showAdd = true)
             state.sites.isEmpty() -> showState(
                 b,
@@ -201,13 +214,20 @@ class AdminSitesFragment : Fragment(), AdminRefreshable {
 
     private fun showErrorDialog(message: String) {
         val ctx = context ?: return
+        val previousFocus = activity?.currentFocus
         errorDialog?.dismiss()
         val dlg = AlertDialog.Builder(ctx)
             .setTitle("操作失败")
             .setMessage(message)
             .setPositiveButton("知道了", null)
             .create()
-        dlg.setOnDismissListener { if (errorDialog === dlg) errorDialog = null }
+        dlg.setOnShowListener {
+            dlg.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+        }
+        dlg.setOnDismissListener {
+            if (errorDialog === dlg) errorDialog = null
+            previousFocus?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        }
         errorDialog = dlg
         dlg.show()
     }

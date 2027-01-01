@@ -109,9 +109,7 @@ class AdminActivity : AppCompatActivity() {
                     when {
                         e.isAdminUnauthorized() -> navigateToLogin()
                         e.isAdminForbidden() -> onForbidden()
-                        else -> showGateError(
-                            e.message?.takeIf { it.isNotBlank() } ?: "身份验证失败，请稍后重试",
-                        )
+                        else -> showGateError(adminGateErrorText(e))
                     }
                 },
             )

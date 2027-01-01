@@ -655,13 +655,15 @@ class ProfileFragment : Fragment() {
         val ids = state.favItems.map { it.articleId }
         val allSelected = ids.isNotEmpty() && state.favSelected.containsAll(ids)
         b.cbSelectAll.isChecked = allSelected
-        b.cbSelectAll.isEnabled = ids.isNotEmpty() && state.favRemoving.isEmpty()
-        b.cbSelectAll.alpha = if (ids.isNotEmpty()) 1f else 0.4f
+        val selectable = ids.isNotEmpty() && state.favRemoving.isEmpty() && !state.favStale
+        b.cbSelectAll.isEnabled = selectable
+        b.cbSelectAll.alpha = if (selectable) 1f else 0.4f
 
         val selectedCount = state.favSelected.count { it in ids }
         b.cbSelectAll.contentDescription = "全选本页收藏，已选 ${selectedCount} 条，共 ${ids.size} 条"
-        b.tvFavBatch.isEnabled = selectedCount > 0 && !state.favBusy
-        b.tvFavBatch.alpha = if (selectedCount > 0 && !state.favBusy) 1f else 0.4f
+        val batchEnabled = selectedCount > 0 && !state.favBusy && !state.favStale
+        b.tvFavBatch.isEnabled = batchEnabled
+        b.tvFavBatch.alpha = if (batchEnabled) 1f else 0.4f
         b.tvFavBatch.text = if (state.favBusy) "处理中…" else "批量取消收藏" + if (selectedCount > 0) "（$selectedCount）" else ""
 
         // 保留旧列表时明确标「旧页数据」/失败项可重试；加载 pending page 时只提示不改显示页

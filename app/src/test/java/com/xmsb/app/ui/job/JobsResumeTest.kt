@@ -38,6 +38,9 @@ class JobsResumeTest {
     private fun job(name: String): JobInfo =
         json.decodeFromString(JobInfo.serializer(), TestFixtures.v2Obj(name)["data"].toString())
 
+    private fun v1Job(name: String): JobInfo =
+        json.decodeFromString(JobInfo.serializer(), TestFixtures.obj(name)["data"]!!.toString())
+
     private fun httpError(status: Int, fixture: String): HttpException {
         val fx = TestFixtures.v2Error(fixture)
         val media = "application/json".toMediaType()
@@ -224,6 +227,50 @@ class JobsResumeTest {
             assertTrue(st.canResume)
             val errorUi = JobsUiPresenter.errorText(st)
             assertTrue(errorUi.contains("无权限恢复该作业"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun successfulSubmitSwitchesJob_andClearsPreviousResumeErrorAndNotice() = runBlocking {
+        val scope = TestSupport.newScope()
+        try {
+            val circuit = job("jobs-paused-circuit.json")
+            val submitted = v1Job("jobs-queued.json")
+            val terminal = v1Job("jobs-succeeded-partial.json")
+            val getCalls = AtomicInteger(0)
+            val api = TestSupport.apiProxy { name, args ->
+                when (name) {
+                    "getJob" -> {
+                        getCalls.incrementAndGet()
+                        ok(if (args!![0] == "job-1") terminal else circuit)
+                    }
+                    "resumeJob" -> throw httpError(403, "error-403.json")
+                    "submitJob" -> ok(submitted)
+                    else -> error("unexpected $name")
+                }
+            }
+            val vm = viewModel(api, scope)
+            vm.selectJob("job-demo-0001")
+            awaitUntil { vm.state.value.canResume }
+            vm.resumeJob()
+            awaitUntil { vm.state.value.resumeError != null && !vm.state.value.resuming }
+            assertTrue(vm.state.value.resumeError!!.contains("无权限恢复该作业"))
+            assertTrue(JobsUiPresenter.errorText(vm.state.value).contains("无权限恢复该作业"))
+
+            vm.submitJob(kotlinx.serialization.json.buildJsonObject { })
+            awaitUntil {
+                vm.state.value.selectedJobId == "job-1" && vm.state.value.job?.id == "job-1" &&
+                    vm.state.value.terminal && !vm.state.value.submitting
+            }
+            val st = vm.state.value
+            assertEquals("job-1", st.job?.id)
+            assertNull("切换作业后不得继承旧 resumeError", st.resumeError)
+            assertEquals("切换作业后不得继承旧 resumeNotice", "", st.resumeNotice)
+            assertFalse(st.resuming)
+            assertFalse(JobsUiPresenter.errorText(st).contains("无权限恢复该作业"))
+            assertFalse(JobsUiPresenter.hintText(st).contains("已提交恢复"))
         } finally {
             scope.cancel()
         }

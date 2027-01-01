@@ -2,6 +2,8 @@ package com.xmsb.app.ui.category
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -11,6 +13,9 @@ import com.xmsb.app.data.model.IndustryDef
 import com.xmsb.app.data.model.SourceStat
 import com.xmsb.app.data.repo.ArticleQuery
 import com.xmsb.app.data.repo.ArticleRepository
+import com.xmsb.app.ui.common.UiCopy
+import com.xmsb.app.ui.common.UiPhase
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +63,9 @@ fun resolveRange(filter: CategoryFilter, today: LocalDate = LocalDate.now()): Pa
 fun isRangeInverted(from: String, to: String): Boolean =
     from.isNotEmpty() && to.isNotEmpty() && from > to
 
+/** 分类空态错误按钮固定为重试动作，因此文案固定“重试”（401/403 也不显示“返回/重新登录”）。 */
+const val CATEGORY_ERROR_RETRY_LABEL = "重试"
+
 /**
  * 分类浏览 VM：保留网页端核心规则——
  * - limit/offset 分页（无 page），loadMore 追加；换筛选/换 tab/换每页条数都从 offset=0 重来
@@ -65,7 +73,13 @@ fun isRangeInverted(from: String, to: String): Boolean =
  * - 自定义区间起止倒置时不发请求，进入 rangeInvalid 状态
  * - 发布单位/行业词表失败只少一组筛选项，不阻塞列表
  */
-class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
+class CategoryViewModel(
+    private val repo: ArticleRepository,
+    private val handle: SavedStateHandle? = null,
+    private val scopeProvider: (() -> CoroutineScope)? = null,
+) : ViewModel() {
+
+    private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
 
     data class UiState(
         val filter: CategoryFilter = CategoryFilter(),
@@ -78,6 +92,10 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
         val loadedOnce: Boolean = false,
         val rangeInvalid: Boolean = false,
         val error: String? = null,
+        val errorPhase: UiPhase? = null,
+        /** 刷新失败但保留旧列表：显式旧数据标记。 */
+        val stale: Boolean = false,
+        val updatedAt: String? = null,
         val loadMoreError: String? = null,
         val sources: List<SourceStat> = emptyList(),
         val sourcesError: String? = null,
@@ -93,11 +111,50 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
     private var moreJob: Job? = null
     private var taxonomyStarted = false
     private var initialized = false
+    private var restoredFromSavedState = false
+
+    init {
+        val h = handle
+        // 以 sort 键存在作为「曾保存过筛选」的标记（空大类/默认筛选也能恢复）
+        if (h != null && h.get<String>(KEY_SORT) != null) {
+            val savedPageSize = h.get<Int>(KEY_PAGE_SIZE)?.takeIf { it in CategoryFilter.PAGE_SIZES } ?: 10
+            _state.value = UiState(
+                filter = CategoryFilter(
+                    category = h.get<String>(KEY_CATEGORY) ?: "",
+                    timeRange = h.get<String>(KEY_TIME_RANGE) ?: "all",
+                    customFrom = h.get<String>(KEY_CUSTOM_FROM) ?: "",
+                    customTo = h.get<String>(KEY_CUSTOM_TO) ?: "",
+                    sources = h.get<ArrayList<String>>(KEY_SOURCES)?.toList() ?: emptyList(),
+                    industry = h.get<String>(KEY_INDUSTRY) ?: "",
+                    sort = h.get<String>(KEY_SORT) ?: CategoryFilter.SORT_DEFAULT,
+                    pageSize = savedPageSize,
+                ),
+            )
+            restoredFromSavedState = true
+        }
+    }
+
+    private fun persistFilter(filter: CategoryFilter) {
+        val h = handle ?: return
+        h[KEY_CATEGORY] = filter.category
+        h[KEY_TIME_RANGE] = filter.timeRange
+        h[KEY_CUSTOM_FROM] = filter.customFrom
+        h[KEY_CUSTOM_TO] = filter.customTo
+        h[KEY_SOURCES] = ArrayList(filter.sources)
+        h[KEY_INDUSTRY] = filter.industry
+        h[KEY_SORT] = filter.sort
+        h[KEY_PAGE_SIZE] = filter.pageSize
+    }
 
     /** 首次进入时按初始大类初始化（由 Fragment 的 arguments 传入）；旋转/重建只执行一次。 */
     fun ensureInitialized(initialCategory: String?) {
         if (initialized) return
         initialized = true
+        if (restoredFromSavedState) {
+            // 进程重建后恢复上次筛选与页大小；忽略本次入口参数，避免覆盖用户筛选
+            reload()
+            return
+        }
         if (initialCategory.isNullOrEmpty()) {
             ensureLoaded()
         } else {
@@ -125,9 +182,12 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                 loadingMore = false,
                 rangeInvalid = false,
                 error = null,
+                errorPhase = null,
+                stale = false,
                 loadMoreError = null,
             )
         }
+        persistFilter(_state.value.filter)
         reload()
     }
 
@@ -141,7 +201,7 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
     fun loadTaxonomy() {
         if (taxonomyStarted) return
         taxonomyStarted = true
-        viewModelScope.launch {
+        scope().launch {
             repo.sources().fold(
                 onSuccess = { list ->
                     _state.update { it.copy(sources = list, sourcesError = null) }
@@ -153,7 +213,7 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                 },
             )
         }
-        viewModelScope.launch {
+        scope().launch {
             repo.industries().fold(
                 onSuccess = { list ->
                     _state.update { it.copy(industries = list, industriesError = null) }
@@ -195,9 +255,12 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                 loadingMore = false,
                 rangeInvalid = false,
                 error = null,
+                errorPhase = null,
+                stale = false,
                 loadMoreError = null,
             )
         }
+        persistFilter(newFilter)
         reload()
     }
 
@@ -230,6 +293,8 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                     loadingMore = false,
                     loadMoreError = null,
                     error = null,
+                    errorPhase = null,
+                    stale = false,
                     rangeInvalid = true,
                     loadedOnce = true,
                 )
@@ -244,13 +309,15 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                 loadingMore = false,
                 rangeInvalid = false,
                 error = null,
+                errorPhase = null,
+                stale = false,
                 loadMoreError = null,
                 items = if (keepItems) it.items else emptyList(),
                 total = if (keepItems) it.total else 0,
                 undatedExcluded = if (keepItems) it.undatedExcluded else 0,
             )
         }
-        firstJob = viewModelScope.launch {
+        firstJob = scope().launch {
             val result = repo.listArticles(
                 ArticleQuery(
                     category = f.category.ifBlank { null },
@@ -276,6 +343,9 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                             loadingMore = false,
                             loadedOnce = true,
                             error = null,
+                            errorPhase = null,
+                            stale = false,
+                            updatedAt = clockText(),
                             loadMoreError = null,
                         )
                     }
@@ -287,7 +357,9 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                             refreshing = false,
                             loadingMore = false,
                             loadedOnce = true,
-                            error = e.message ?: "加载公告失败",
+                            error = UiCopy.errorText(e, "加载公告失败"),
+                            errorPhase = UiCopy.phaseOf(e) ?: UiPhase.ERROR,
+                            stale = it.items.isNotEmpty(),
                         )
                     }
                 },
@@ -307,7 +379,7 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
         val seq = requestSeq
         val offset = s.items.size
         _state.update { it.copy(loadingMore = true, loadMoreError = null) }
-        moreJob = viewModelScope.launch {
+        moreJob = scope().launch {
             val result = repo.listArticles(
                 ArticleQuery(
                     category = f.category.ifBlank { null },
@@ -344,7 +416,10 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
                 },
                 onFailure = { e ->
                     _state.update {
-                        it.copy(loadingMore = false, loadMoreError = e.message ?: "加载失败")
+                        it.copy(
+                            loadingMore = false,
+                            loadMoreError = UiCopy.errorText(e, "加载失败"),
+                        )
                     }
                 },
             )
@@ -352,8 +427,22 @@ class CategoryViewModel(private val repo: ArticleRepository) : ViewModel() {
     }
 
     companion object {
+        private const val KEY_CATEGORY = "category_filter_category"
+        private const val KEY_TIME_RANGE = "category_filter_time_range"
+        private const val KEY_CUSTOM_FROM = "category_filter_custom_from"
+        private const val KEY_CUSTOM_TO = "category_filter_custom_to"
+        private const val KEY_SOURCES = "category_filter_sources"
+        private const val KEY_INDUSTRY = "category_filter_industry"
+        private const val KEY_SORT = "category_filter_sort"
+        private const val KEY_PAGE_SIZE = "category_filter_page_size"
+
+        private fun clockText(): String =
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date())
+
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
-            initializer { CategoryViewModel(container.articleRepository) }
+            initializer {
+                CategoryViewModel(container.articleRepository, handle = createSavedStateHandle())
+            }
         }
     }
 }
