@@ -77,6 +77,47 @@ class RedactRcLogTests(unittest.TestCase):
         self.assertIn('*** suffix ', joined)
         self.assertEqual(joined.count('***'), 1)
 
+    def test_shorter_secret_that_prefixes_longer_waits_at_65536_boundary(self) -> None:
+        # 读取边界恰好落在较短 secret 后：它是较长 secret 的前缀，必须等待后续输入。
+        text = 'x' * 65529 + 'release-password\n'
+        out, stdout = self._run(text, {'S': 'release', 'L': 'release-password'})
+        self.assertEqual(out, 'x' * 65529 + '***\n')
+        self.assertNotIn('-password', out)
+        self.assertNotIn('-password', stdout)
+
+    def test_longest_secret_wins_when_prefix_arrives_in_later_chunk(self) -> None:
+        emitted: list[str] = []
+        def chunks():
+            yield 'zzab'
+            yield 'cdefzz'
+        redact_stream(chunks(), emitted.append, ['abcdef', 'abc'])
+        joined = ''.join(emitted)
+        self.assertEqual(joined, 'zz***zz')
+        self.assertNotIn('def', joined)
+
+    def test_random_chunkings_never_leak_any_secret(self) -> None:
+        import random
+        rng = random.Random(20270101)
+        secrets = ['ab', 'abc', 'abcd', 'release', 'release-password', 'release-pass', 'x\ny', 'y\nz']
+        alphabet = ['a', 'b', 'c', 'd', 'e', 'l', 's', '-', 'p', 'w', 'o', 'r', '\n', 'x', 'y', 'z', ' ']
+        for _ in range(300):
+            text = ''.join(rng.choice(alphabet) for _ in range(rng.randint(0, 120)))
+            # 随机注入完整 secret，提高命中率。
+            for _ in range(rng.randint(0, 3)):
+                pos = rng.randint(0, len(text))
+                text = text[:pos] + rng.choice(secrets) + text[pos:]
+            emitted: list[str] = []
+            def chunks(t=text):
+                i = 0
+                while i < len(t):
+                    n = rng.randint(1, 9)
+                    yield t[i:i + n]
+                    i += n
+            redact_stream(chunks(), emitted.append, secrets)
+            joined = ''.join(emitted)
+            for secret in secrets:
+                self.assertNotIn(secret, joined, f'leaked {secret!r} in {text!r} -> {joined!r}')
+
 
 if __name__ == '__main__':
     unittest.main()
