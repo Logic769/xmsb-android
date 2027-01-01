@@ -1,6 +1,7 @@
 package com.xmsb.app.ui.admin
 
 import android.os.Bundle
+import android.content.DialogInterface
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -95,6 +96,7 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
         b.btnPrev.setOnClickListener { viewModel.previousPage() }
         b.btnNext.setOnClickListener { viewModel.nextPage() }
         b.btnRetry.setOnClickListener { viewModel.retry() }
+        b.btnStaleRefresh.setOnClickListener { viewModel.refresh() }
         b.btnAddUser.setOnClickListener { openCreateSheet() }
         b.btnStateAddUser.setOnClickListener { openCreateSheet() }
 
@@ -264,13 +266,20 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
 
     private fun showErrorDialog(message: String) {
         val ctx = context ?: return
+        val previousFocus = activity?.currentFocus
         errorDialog?.dismiss()
         val dlg = AlertDialog.Builder(ctx)
             .setTitle("操作失败")
             .setMessage(message)
             .setPositiveButton("知道了", null)
             .create()
-        dlg.setOnDismissListener { if (errorDialog === dlg) errorDialog = null }
+        dlg.setOnShowListener {
+            dlg.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+        }
+        dlg.setOnDismissListener {
+            if (errorDialog === dlg) errorDialog = null
+            previousFocus?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        }
         errorDialog = dlg
         dlg.show()
     }
@@ -282,7 +291,13 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
 
     private fun render(state: AdminUsersViewModel.UiState) {
         val b = _binding ?: return
-        b.tvUsersCount.text = "共 ${state.total} 个账号"
+        val stale = state.error != null && state.items.isNotEmpty()
+        b.btnStaleRefresh.visibility = if (stale) View.VISIBLE else View.GONE
+        b.tvUsersCount.text = if (stale) {
+            "共 ${state.items.size} 个账号 · 更新失败，当前显示上次结果（请刷新成功后再操作）"
+        } else {
+            "共 ${state.total} 个账号"
+        }
         if (state.accessBlocked.blocked) {
             val access = state.accessBlocked
             adapter?.submit(emptyList(), emptySet())
@@ -296,8 +311,8 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
             if (stateAnnouncer.shouldAnnounce(msg)) b.llState.announceForAccessibility(msg)
             return
         }
-        b.btnAddUser.isEnabled = true
-        b.btnAddUser.alpha = 1f
+        b.btnAddUser.isEnabled = !stale
+        b.btnAddUser.alpha = if (stale) 0.4f else 1f
         b.btnQuery.isEnabled = true
         b.btnQuery.alpha = 1f
         if (b.etQuery.text?.toString() != state.draftQuery) {
@@ -312,6 +327,10 @@ class AdminUsersFragment : Fragment(), AdminRefreshable {
 
         when {
             state.loading -> showState(b, "加载中…", "", showRetry = false, showAdd = false)
+            stale -> {
+                b.llState.visibility = View.GONE
+                b.rvUsers.visibility = View.VISIBLE
+            }
             state.error != null -> showState(b, "加载账号失败", state.error, showRetry = true, showAdd = true)
             state.items.isEmpty() -> {
                 val filtered = state.appliedQuery.isNotBlank() ||

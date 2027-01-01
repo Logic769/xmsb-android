@@ -79,6 +79,8 @@
                 android:background="@drawable/bg_btn_outline"
                 android:clickable="true"
                 android:focusable="true"
+                android:gravity="center"
+                android:minHeight="48dp"
                 android:paddingStart="18dp"
                 android:paddingTop="8dp"
                 android:paddingEnd="18dp"

@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import android.content.DialogInterface
+import android.app.Activity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
@@ -33,6 +35,7 @@ internal class TempPasswordDialog(
         .setPositiveButton("我已保存", null)
         .create()
     private var secretCleared = false
+    private val previousFocus: View? = (context as? Activity)?.currentFocus
 
     init {
         val account = username.trim()
@@ -56,9 +59,12 @@ internal class TempPasswordDialog(
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnShowListener {
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            // 明确初始焦点落在「我已保存」主按钮，便于键盘/TalkBack 用户确认关闭
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus()
         }
         dialog.setOnDismissListener {
             clearSecret()
+            previousFocus?.takeIf { it.isAttachedToWindow }?.requestFocus()
             onDismissed(this)
         }
     }

@@ -3,6 +3,7 @@ package com.xmsb.app.ui.admin
 import com.xmsb.app.data.SessionBus
 import com.xmsb.app.data.model.ApiException
 import com.xmsb.app.data.model.BizCode
+import com.xmsb.app.ui.common.UiCopy
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.util.Locale
 
@@ -61,8 +62,12 @@ internal fun Throwable.toAdminFailure(fallback: String): AdminFailure = when {
         SessionBus.expired.tryEmit(Unit)
         AdminFailure.Unauthorized
     }
-    else -> AdminFailure.Message(message?.takeIf { it.isNotBlank() } ?: fallback)
+    else -> AdminFailure.Message(UiCopy.errorText(this, fallback))
 }
+
+/** 管理台门禁（/auth/me 复核）失败的统一 user-safe 文案，不直出原始 message。 */
+internal fun adminGateErrorText(error: Throwable): String =
+    UiCopy.errorText(error, "身份验证失败，请稍后重试")
 
 internal fun AdminFailure.toAdminAccess(): AdminAccess = when (this) {
     AdminFailure.Forbidden -> AdminAccess.PERMISSION_DENIED

@@ -2,6 +2,8 @@ package com.xmsb.app.ui.notification
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -29,6 +31,7 @@ class NotificationsViewModel(
     private val repo: MeRepository,
     private val prefs: Prefs,
     private val scopeProvider: (() -> CoroutineScope)? = null,
+    private val savedState: SavedStateHandle? = null,
 ) : ViewModel() {
 
     private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
@@ -48,6 +51,8 @@ class NotificationsViewModel(
         val pendingReadIds: Set<Long> = emptySet(),
         val readFailures: Map<Long, String> = emptyMap(),
         val event: UiEvent? = null,
+        /** 列表滚动位置（SavedStateHandle 保存，旋转/进程重建后恢复）。 */
+        val scrollPosition: Int = 0,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -60,7 +65,17 @@ class NotificationsViewModel(
     private val serverReadIds = mutableSetOf<Long>()
 
     init {
+        savedState?.get<Int>(KEY_SCROLL)?.takeIf { it > 0 }?.let { pos ->
+            _state.value = _state.value.copy(scrollPosition = pos)
+        }
         load()
+    }
+
+    fun setScrollPosition(position: Int) {
+        val safe = position.coerceAtLeast(0)
+        if (_state.value.scrollPosition == safe) return
+        _state.update { it.copy(scrollPosition = safe) }
+        savedState?.set(KEY_SCROLL, safe)
     }
 
     /** 首次进入 / 回到前台静默刷新 / 错误后重试（列表为空时显示整页 loading）。 */
@@ -255,10 +270,15 @@ class NotificationsViewModel(
 
     companion object {
         private const val LIMIT = 50
+        private const val KEY_SCROLL = "notifications_scroll_position"
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                NotificationsViewModel(container.meRepository, container.prefs)
+                NotificationsViewModel(
+                    container.meRepository,
+                    container.prefs,
+                    savedState = createSavedStateHandle(),
+                )
             }
         }
     }

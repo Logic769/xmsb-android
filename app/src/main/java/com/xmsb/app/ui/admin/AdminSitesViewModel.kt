@@ -55,6 +55,8 @@ class AdminSitesViewModel(
         val total: Int = 0,
         val inFlight: Set<String> = emptySet(),
         val accessBlocked: AdminAccess = AdminAccess.NONE,
+        /** 刷新失败但保留旧列表：写操作必须先刷新成功对账，避免对旧数据误写。 */
+        val stale: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -86,15 +88,18 @@ class AdminSitesViewModel(
                             error = null,
                             sites = page.items,
                             total = page.total,
+                            stale = false,
                         )
                     }
                 },
                 onFailure = { e ->
                     when (val failure = e.toAdminFailure("加载站点失败")) {
-                        is AdminFailure.Message -> _state.update { it.copy(loading = false, error = failure.text) }
+                        is AdminFailure.Message -> _state.update {
+                            it.copy(loading = false, error = failure.text, stale = it.sites.isNotEmpty())
+                        }
                         else -> {
                             val access = failure.toAdminAccess()
-                            _state.update { it.copy(loading = false, error = null, accessBlocked = access) }
+                            _state.update { it.copy(loading = false, error = null, accessBlocked = access, stale = false) }
                             _events.trySend(AdminSitesEvent.AccessBlocked(access))
                         }
                     }
@@ -110,6 +115,7 @@ class AdminSitesViewModel(
     internal fun submitSite(form: AdminSiteForm, editing: AdminSite?): String? {
         val blocked = _state.value.accessBlocked
         if (blocked.blocked) return blocked.message()
+        if (_state.value.stale) return STALE_WRITE_MESSAGE
         val check = AdminWriteRules.checkSite(form, editing)
         if (check is SiteFormCheck.Invalid) return check.message
         val value = (check as SiteFormCheck.Valid).value
@@ -161,6 +167,10 @@ class AdminSitesViewModel(
     /** 启停：直接 PATCH {enabled: !enabled}（只带 enabled，不带其他字段）。 */
     fun toggleSite(site: AdminSite) {
         if (_state.value.accessBlocked.blocked) return
+        if (_state.value.stale) {
+            _events.trySend(AdminSitesEvent.ActionError(STALE_WRITE_MESSAGE))
+            return
+        }
         val key = toggleKey(site.name)
         if (key in inFlight) return
         val target = !site.enabled
@@ -184,6 +194,10 @@ class AdminSitesViewModel(
     /** 删除站点（确认弹窗在 Fragment；这里只负责请求、刷新与事件）。 */
     fun deleteSite(site: AdminSite) {
         if (_state.value.accessBlocked.blocked) return
+        if (_state.value.stale) {
+            _events.trySend(AdminSitesEvent.ActionError(STALE_WRITE_MESSAGE))
+            return
+        }
         val key = deleteKey(site.name)
         if (key in inFlight) return
         launchMutation(key) {
@@ -251,6 +265,7 @@ class AdminSitesViewModel(
     }
 
     companion object {
+        const val STALE_WRITE_MESSAGE = "当前显示的是旧数据，请先刷新成功后再操作"
         const val KEY_CREATE = "site:create"
         fun saveKey(name: String): String = "site:save:$name"
         fun toggleKey(name: String): String = "site:toggle:$name"

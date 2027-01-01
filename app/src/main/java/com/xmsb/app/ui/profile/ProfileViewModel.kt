@@ -320,6 +320,7 @@ class ProfileViewModel(
         const val MAX_BATCH_503_RETRIES = 1
         /** 批量重试等待上限（避免阻塞页面过久）。 */
         const val MAX_BATCH_RETRY_WAIT_SECONDS = 60L
+        const val STALE_FAV_MESSAGE = "当前显示的是旧数据，请先刷新收藏后再操作"
 
         private const val KEY_TAB = "profile_tab"
         private const val KEY_PANEL_OPEN = "profile_panel_open"
@@ -481,6 +482,10 @@ class ProfileViewModel(
     }
 
     fun toggleFavSelect(articleId: String) {
+        if (_state.value.favStale) {
+            emitEvent(STALE_FAV_MESSAGE)
+            return
+        }
         _state.update { cur ->
             val next = cur.favSelected.toMutableSet()
             if (!next.add(articleId)) next.remove(articleId)
@@ -490,6 +495,10 @@ class ProfileViewModel(
 
     fun toggleFavSelectAll() {
         val cur = _state.value
+        if (cur.favStale) {
+            emitEvent(STALE_FAV_MESSAGE)
+            return
+        }
         val ids = cur.favItems.map { it.articleId }.toSet()
         if (ids.isEmpty()) return
         val next = if (cur.favSelected.containsAll(ids)) emptySet() else ids
@@ -528,6 +537,10 @@ class ProfileViewModel(
     fun removeFavorites(ids: List<String>) {
         val unique = ids.filter { it.isNotBlank() }.distinct()
         if (unique.isEmpty()) return
+        if (_state.value.favStale) {
+            emitEvent(STALE_FAV_MESSAGE)
+            return
+        }
         val cur = _state.value
         // 单条去重：已在途的 ID 不重复发送；只处理当前列表或此前失败项
         val targets = unique.filter { id ->
@@ -819,7 +832,7 @@ class ProfileViewModel(
                 },
                 onFailure = { e ->
                     _state.update { it.copy(histLoading = false, histBusy = false) }
-                    emitEvent("清空失败：${e.message ?: "请稍后重试"}")
+                    emitEvent("清空失败：${UiCopy.errorText(e, "请稍后重试")}")
                 },
             )
         }
@@ -850,7 +863,7 @@ class ProfileViewModel(
                     if (!_state.value.prefDirty) prefs.pushEnabled = p.pushEnabled
                 },
                 onFailure = { e ->
-                    val msg = "读取设置失败：${e.message ?: "请稍后重试"}"
+                    val msg = "读取设置失败：${UiCopy.errorText(e, "请稍后重试")}"
                     _state.update { it.copy(prefLoading = false, prefError = msg) }
                     emitEvent(msg)
                 },
@@ -872,7 +885,7 @@ class ProfileViewModel(
                 },
                 onFailure = { e ->
                     _state.update {
-                        it.copy(industriesError = "关注领域加载失败：${e.message ?: "请稍后重试"}")
+                        it.copy(industriesError = "关注领域加载失败：${UiCopy.errorText(e, "请稍后重试")}")
                     }
                 },
             )
@@ -928,7 +941,7 @@ class ProfileViewModel(
                 },
                 onFailure = { e ->
                     _state.update { it.copy(prefSaving = false) }
-                    emitEvent("保存失败：${e.message ?: "请稍后重试"}")
+                    emitEvent("保存失败：${UiCopy.errorText(e, "请稍后重试")}")
                 },
             )
         }
@@ -998,7 +1011,7 @@ class ProfileViewModel(
                 },
                 onFailure = { e ->
                     _state.update {
-                        it.copy(pwdSubmitting = false, pwdError = e.message ?: "修改密码失败")
+                        it.copy(pwdSubmitting = false, pwdError = UiCopy.errorText(e, "修改密码失败"))
                     }
                 },
             )

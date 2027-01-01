@@ -20,6 +20,8 @@ import com.xmsb.app.data.model.deriveJobViewState
 import com.xmsb.app.data.model.safeUserText
 import com.xmsb.app.data.repo.JobRepository
 import com.xmsb.app.ui.common.UiCopy
+import com.xmsb.app.ui.common.UiPhase
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 /**
  * 作业状态页 VM（对齐 Web /jobs 最小只读视图语义）：
@@ -43,6 +46,7 @@ class JobsViewModel(
     private val runner: JobPollingRunner = JobPollingRunner(session, { id -> repo.get(id) }),
     private val scopeProvider: (() -> CoroutineScope)? = null,
     private val savedState: SavedStateHandle? = null,
+    private val idempotencyKeyFactory: () -> String = { UUID.randomUUID().toString() },
 ) : ViewModel() {
 
     private fun scope(): CoroutineScope = scopeProvider?.invoke() ?: viewModelScope
@@ -84,6 +88,12 @@ class JobsViewModel(
         val resuming: Boolean = false,
         val resumeError: String? = null,
         val resumeNotice: String = "",
+        // 提交作业（POST /v1/jobs：202 仅代表已接收，随后接入现有轮询，绝不当作完成）
+        val submitting: Boolean = false,
+        val submitError: String? = null,
+        val submitErrorPhase: UiPhase? = null,
+        /** 上次提交的输入（失败/重试保留，不因失败清空）。 */
+        val submitPayload: JsonObject? = null,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -91,6 +101,10 @@ class JobsViewModel(
 
     private var listJob: Job? = null
     private var listSeq = 0
+    private var submitJob: Job? = null
+    private var submitSeq = 0
+    private var pendingSubmitPayload: JsonObject? = null
+    private var pendingSubmitKey: String? = null
 
     init {
         runner.onUpdate = { publish() }
@@ -146,6 +160,93 @@ class JobsViewModel(
                 },
             )
         }
+    }
+
+    /**
+     * 提交异步作业（POST /v1/jobs）：
+     * - 单飞：提交在途时重复点击/重复调用忽略（按钮由 submitting 锁）；
+     * - 幂等：同一 payload 重试复用同一个 Idempotency-Key（503/429/超时/网络失败保留 key），
+     *   明确 4xx（除 408/429）后换新 key，避免重复创建或一直撞冲突；
+     * - 202 返回的 queued 只作为服务端已接收：先写入 selectedJobId/列表，再交现有轮询追踪到终态；
+     * - 失败保留 submitPayload 与用户输入，可重试；不伪造成功/取消。
+     */
+    fun submitJob(payload: JsonObject) {
+        if (_state.value.submitting || submitJob?.isActive == true) return
+        val key = if (payload == pendingSubmitPayload && !pendingSubmitKey.isNullOrBlank()) {
+            pendingSubmitKey!!
+        } else {
+            idempotencyKeyFactory().also {
+                pendingSubmitPayload = payload
+                pendingSubmitKey = it
+            }
+        }
+        val seq = ++submitSeq
+        _state.update {
+            it.copy(
+                submitting = true,
+                submitError = null,
+                submitErrorPhase = null,
+                submitPayload = payload,
+            )
+        }
+        submitJob = scope().launch {
+            val result = repo.submit(payload, key)
+            if (seq != submitSeq) return@launch
+            result.fold(
+                onSuccess = { job ->
+                    val id = job.id.trim()
+                    if (id.isEmpty()) {
+                        _state.update {
+                            it.copy(
+                                submitting = false,
+                                submitError = "服务端未返回作业 ID，请重试",
+                                submitErrorPhase = UiPhase.ERROR,
+                            )
+                        }
+                        return@fold
+                    }
+                    pendingSubmitKey = null
+                    pendingSubmitPayload = null
+                    _state.update { old ->
+                        old.copy(
+                            submitting = false,
+                            submitError = null,
+                            submitErrorPhase = null,
+                            selectedJobId = id,
+                            jobs = listOf(job) + old.jobs.filterNot { it.id == id },
+                        )
+                    }
+                    persistSelection()
+                    persistPollingIntent(true)
+                    runner.startWithJob(scope(), job)
+                    publish()
+                },
+                onFailure = { e ->
+                    val api = e as? ApiException
+                    val status = api?.httpStatus
+                    // 客户端/权限/参数错误后更换幂等键；超时/429/5xx/网络错误保留同 key 以便安全重试
+                    val clientRejected = status != null && status in 400..499 && status != 408 && status != 429
+                    if (clientRejected) {
+                        pendingSubmitKey = null
+                        pendingSubmitPayload = null
+                    }
+                    _state.update {
+                        it.copy(
+                            submitting = false,
+                            submitError = UiCopy.errorText(e, "提交作业失败，请稍后重试"),
+                            submitErrorPhase = UiCopy.phaseOf(e) ?: UiPhase.ERROR,
+                            submitPayload = payload,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /** 重试上次失败的提交：沿用保留的 payload 与（可复用时的）幂等键。 */
+    fun retrySubmit() {
+        val payload = _state.value.submitPayload ?: return
+        submitJob(payload)
     }
 
     /** 选择某个作业开始轮询（若同一个作业已在轮询中则忽略重复点击） */
@@ -280,6 +381,8 @@ class JobsViewModel(
     }
 
     override fun onCleared() {
+        submitJob?.cancel()
+        submitJob = null
         runner.cancel()
         super.onCleared()
     }

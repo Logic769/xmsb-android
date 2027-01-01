@@ -8,7 +8,10 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -18,9 +21,9 @@ import com.xmsb.app.R
 import com.xmsb.app.data.model.TodoItem
 import com.xmsb.app.databinding.FragmentTodoBinding
 import com.xmsb.app.databinding.ItemHomeTodoBinding
+import com.xmsb.app.ui.common.UiCopy
 import com.xmsb.app.ui.main.MainActivity
 import com.xmsb.app.util.dpInt
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** 待办申报：项目申报类尚未到期的截止清单（/v1/todos，网页端首页待办数据）。 */
@@ -29,8 +32,15 @@ class TodoFragment : Fragment() {
     private var _binding: FragmentTodoBinding? = null
     private val binding get() = _binding!!
     private var adapter: TodoAdapter? = null
-    private var loadJob: Job? = null
     private var resumedOnce: Boolean = false
+    private var scrollRestored: Boolean = false
+
+    private val viewModel: TodoViewModel by lazy {
+        ViewModelProvider(
+            this,
+            TodoViewModel.factory((requireActivity().application as App).container),
+        )[TodoViewModel::class.java]
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -49,8 +59,19 @@ class TodoFragment : Fragment() {
         adapter = listAdapter
         binding.rvTodos.layoutManager = LinearLayoutManager(requireContext())
         binding.rvTodos.adapter = listAdapter
-        binding.btnRetry.setOnClickListener { load(showLoading = true) }
-        load(showLoading = true)
+        binding.rvTodos.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                viewModel.setScrollPosition(lm.findFirstVisibleItemPosition().coerceAtLeast(0))
+            }
+        })
+        binding.btnRetry.setOnClickListener { viewModel.load(showLoading = true) }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state.collect { render(it) }
+            }
+        }
+        viewModel.load(showLoading = true)
     }
 
     override fun onHiddenChanged(hidden: Boolean) {
@@ -65,47 +86,57 @@ class TodoFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        loadJob?.cancel()
-        loadJob = null
         adapter = null
+        scrollRestored = false
         _binding = null
         super.onDestroyView()
     }
 
     private fun load(showLoading: Boolean) {
-        val b0 = _binding ?: return
-        if (showLoading) {
-            b0.tvTodoSummary.text = "正在加载…"
-        }
-        if (showLoading) showState("正在加载…", "", retry = false)
-        loadJob?.cancel()
-        loadJob = viewLifecycleOwner.lifecycleScope.launch {
-            val result = (requireActivity().application as App).container.articleRepository.todos(50)
-            val b = _binding ?: return@launch
-            result.fold(
-                onSuccess = { res ->
-                    adapter?.submit(res.items)
-                    b.tvTodoSummary.text = if (res.total > 0) {
-                        val suffix = if (res.total > res.items.size) "（显示前 ${res.items.size} 项）" else ""
-                        "共 ${res.total} 项待办申报$suffix"
-                    } else {
-                        "尚未到期的项目申报截止时间"
-                    }
-                    if (res.items.isEmpty()) {
-                        showState("暂无待办申报事项", "当前没有尚未到期的项目申报公告", retry = false)
-                    } else {
-                        b.llState.visibility = View.GONE
-                        b.rvTodos.visibility = View.VISIBLE
-                    }
-                },
-                onFailure = { e ->
-                    adapter?.submit(emptyList())
-                    b.tvTodoSummary.text = "尚未到期的项目申报截止时间"
-                    showState("待办加载失败", e.message ?: "请稍后重试", retry = true)
-                },
-            )
-        }
+        if (_binding != null) viewModel.load(showLoading)
     }
+
+    private fun render(state: TodoViewModel.UiState) {
+        val b = _binding ?: return
+        val adapter = adapter ?: return
+        adapter.submit(state.items)
+        if (!scrollRestored && state.items.isNotEmpty()) {
+            scrollRestored = true
+            (b.rvTodos.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(state.scrollPosition, 0)
+        }
+        val hasItems = state.items.isNotEmpty()
+        b.tvTodoSummary.text = when {
+            state.loading && !hasItems -> "正在加载…"
+            state.error != null && state.stale -> {
+                val base = todoSummary(state)
+                "${UiCopy.staleText(state.updatedAt, "待办更新失败，当前显示上次结果")}：${state.error}（$base）"
+            }
+            else -> todoSummary(state)
+        }
+        if (hasItems) {
+            b.llState.visibility = View.GONE
+            b.rvTodos.visibility = View.VISIBLE
+            return
+        }
+        val presentation = UiCopy.present(
+            loading = state.loading,
+            hasContent = false,
+            error = null,
+            errorMessage = state.error,
+            errorPhase = state.errorPhase,
+            emptyTitle = "暂无待办申报事项",
+            emptyDescription = "当前没有尚未到期的项目申报公告",
+        )
+        showState(presentation.title, presentation.description, retry = state.error != null)
+    }
+
+    private fun todoSummary(state: TodoViewModel.UiState): String =
+        if (state.total > 0) {
+            val suffix = if (state.total > state.items.size) "（显示前 ${state.items.size} 项）" else ""
+            "共 ${state.total} 项待办申报$suffix"
+        } else {
+            "尚未到期的项目申报截止时间"
+        }
 
     private fun showState(title: String, desc: String, retry: Boolean) {
         val b = _binding ?: return

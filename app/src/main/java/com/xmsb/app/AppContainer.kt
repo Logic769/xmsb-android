@@ -5,6 +5,7 @@ import com.xmsb.app.data.SessionBus
 import com.xmsb.app.data.local.Prefs
 import com.xmsb.app.data.remote.ApiService
 import com.xmsb.app.data.remote.AuthInterceptor
+import com.xmsb.app.data.remote.HttpTimeouts
 import com.xmsb.app.data.remote.HttpsOnlyInterceptor
 import com.xmsb.app.data.repo.ArticleRepository
 import com.xmsb.app.data.repo.AdminRepository
@@ -17,7 +18,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import java.util.concurrent.TimeUnit
 
 /**
  * 手写依赖容器（对齐 IT之家：没有 Hilt/Koin 的证据）。
@@ -35,10 +35,7 @@ class AppContainer(context: Context) {
     /** 仅该主机允许接收 Bearer token 与触发 401 会话失效；须在 okHttpClient 之前初始化。 */
     private val apiHost: String = BuildConfig.API_BASE_URL.toHttpUrlOrNull()?.host.orEmpty()
 
-    private fun baseHttpClientBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+    private fun baseHttpClientBuilder(): OkHttpClient.Builder = HttpTimeouts.standardBuilder()
 
     val okHttpClient: OkHttpClient = baseHttpClientBuilder()
         .addInterceptor(
@@ -60,7 +57,7 @@ class AppContainer(context: Context) {
         .build()
 
     /** 图片等外部资源专用：不含 AuthInterceptor（不携带 Bearer、不触发会话失效），Release 仍禁明文。 */
-    val imageHttpClient: OkHttpClient = baseHttpClientBuilder()
+    val imageHttpClient: OkHttpClient = HttpTimeouts.imageBuilder()
         .apply {
             if (!BuildConfig.DEBUG) addNetworkInterceptor(HttpsOnlyInterceptor())
         }
@@ -75,11 +72,11 @@ class AppContainer(context: Context) {
 
     /**
      * 长耗时接口专用（管理员生成申报清单走 LLM，后端上限 60s，网页端同样放宽到 90s）：
-     * 复用同一 OkHttpClient（连接池 / 401 拦截器），仅把读超时放宽到 120s。
+     * 复用同一 OkHttpClient（连接池 / 401 拦截器），总预算放宽为 read 120s / call 150s。
      */
     private val longApi: ApiService = Retrofit.Builder()
         .baseUrl(BuildConfig.API_BASE_URL)
-        .client(okHttpClient.newBuilder().readTimeout(120, TimeUnit.SECONDS).build())
+        .client(HttpTimeouts.longBuilder(okHttpClient.newBuilder()).build())
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
         .build()
         .create(ApiService::class.java)

@@ -45,6 +45,7 @@ class NotificationsActivity : AppCompatActivity() {
     private val stateAnnouncer = UiAnnouncer()
     private val emptyStateAnnouncer = UiAnnouncer()
     private var networkWatcher: NetworkWatcher? = null
+    private var scrollRestored = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +67,12 @@ class NotificationsActivity : AppCompatActivity() {
         binding.rvList.layoutManager = LinearLayoutManager(this)
         binding.rvList.adapter = adapter
         binding.rvList.itemAnimator = null
+        binding.rvList.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                viewModel.setScrollPosition(lm.findFirstVisibleItemPosition().coerceAtLeast(0))
+            }
+        })
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -152,6 +159,12 @@ class NotificationsActivity : AppCompatActivity() {
         val b = binding
         b.swipeRefresh.isRefreshing = state.refreshing
         adapter.submit(state.items, state.pendingReadIds, state.readFailures)
+        if (!scrollRestored && state.items.isNotEmpty()) {
+            scrollRestored = true
+            if (state.scrollPosition > 0) {
+                (b.rvList.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(state.scrollPosition, 0)
+            }
+        }
 
         val empty = state.items.isEmpty()
         b.llState.visibility = if (empty) View.VISIBLE else View.GONE

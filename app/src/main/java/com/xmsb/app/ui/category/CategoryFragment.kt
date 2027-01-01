@@ -28,6 +28,7 @@ import com.xmsb.app.constants.Categories
 import com.xmsb.app.constants.SourceNames
 import com.xmsb.app.databinding.FragmentCategoryBinding
 import com.xmsb.app.databinding.SheetCategoryFilterBinding
+import com.xmsb.app.ui.common.UiCopy
 import com.xmsb.app.ui.common.scaleSelectedTab
 import com.xmsb.app.ui.main.MainActivity
 import kotlinx.coroutines.launch
@@ -263,9 +264,16 @@ class CategoryFragment : Fragment() {
                     setEmptyAction("调整筛选") { openFilterSheet() }
                 }
                 state.error != null -> {
-                    b.tvEmptyTitle.text = "加载失败"
-                    b.tvEmptyDesc.text = state.error
-                    setEmptyAction("重新加载") { viewModel.retry() }
+                    val presentation = UiCopy.present(
+                        loading = false,
+                        hasContent = false,
+                        error = null,
+                        errorMessage = state.error,
+                        errorPhase = state.errorPhase,
+                    )
+                    b.tvEmptyTitle.text = presentation.title
+                    b.tvEmptyDesc.text = presentation.description
+                    setEmptyAction(CATEGORY_ERROR_RETRY_LABEL) { viewModel.retry() }
                 }
                 else -> {
                     b.tvEmptyTitle.text = if (hasFilters) "没有符合条件的公告" else "暂无公告"
@@ -327,7 +335,13 @@ class CategoryFragment : Fragment() {
     private fun statusText(state: CategoryViewModel.UiState): String {
         if (state.loading && state.items.isEmpty()) return "正在加载公告…"
         if (state.rangeInvalid) return "时间范围无效：开始日期不能晚于结束日期，请调整后重试"
-        if (state.error != null) return "本次加载失败：${state.error}"
+        if (state.error != null) {
+            return if (state.stale) {
+                "${UiCopy.staleText(state.updatedAt, "本次更新失败，当前显示上次结果")}：${state.error}"
+            } else {
+                "本次加载失败：${state.error}"
+            }
+        }
         if (!state.loadedOnce) return ""
         val summary = filterSummary(state)
         val summaryText = if (summary.isNotEmpty()) "（$summary）" else ""

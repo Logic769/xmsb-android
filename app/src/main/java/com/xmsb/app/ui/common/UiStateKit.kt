@@ -2,12 +2,18 @@ package com.xmsb.app.ui.common
 
 import com.xmsb.app.data.model.ApiException
 import com.xmsb.app.data.model.BizCode
+import com.xmsb.app.data.model.JobInfo
+import com.xmsb.app.data.model.JobViewStates
 import com.xmsb.app.data.model.RecoveryClass
+import com.xmsb.app.data.model.deriveJobViewState
 import com.xmsb.app.data.model.recoveryClassOf
 import com.xmsb.app.data.model.safeUserText
 
-/** 统一的界面状态分类：加载 / 空 / 内容 / 部分可用 / 失败 / 离线 / 无权限 / 会话失效。 */
-enum class UiPhase { LOADING, EMPTY, CONTENT, PARTIAL, ERROR, OFFLINE, FORBIDDEN, SESSION_EXPIRED }
+/** 统一的界面状态分类：加载 / 空 / 内容 / 部分可用 / 旧数据 / 失败 / 离线 / 无权限 / 会话失效 + 作业全态。 */
+enum class UiPhase {
+    LOADING, EMPTY, CONTENT, PARTIAL, ERROR, OFFLINE, FORBIDDEN, SESSION_EXPIRED,
+    STALE, QUEUED, RUNNING, PAUSED, SUCCEEDED, FAILED,
+}
 
 /** 跨页面一致的状态文案（纯 Kotlin，可 JVM 单测）。 */
 data class UiPresentation(
@@ -129,6 +135,8 @@ object UiCopy {
         updatedAt: String? = null,
         partial: Boolean = false,
         errorPhase: UiPhase? = null,
+        /** 显式标记「当前显示旧数据」；默认 false 保持既有 PARTIAL 兼容行为。 */
+        stale: Boolean = false,
     ): UiPresentation {
         val message = errorMessage?.takeIf { it.isNotBlank() }
             ?: error?.let { errorText(it, "加载失败，请稍后重试") }
@@ -140,7 +148,7 @@ object UiCopy {
             val phase = when {
                 classified == UiPhase.SESSION_EXPIRED -> UiPhase.SESSION_EXPIRED
                 classified == UiPhase.FORBIDDEN -> UiPhase.FORBIDDEN
-                hasContent -> UiPhase.PARTIAL
+                hasContent -> if (stale) UiPhase.STALE else UiPhase.PARTIAL
                 partial -> UiPhase.PARTIAL
                 classified == UiPhase.OFFLINE -> UiPhase.OFFLINE
                 else -> UiPhase.ERROR
@@ -150,12 +158,14 @@ object UiCopy {
                 UiPhase.FORBIDDEN -> "当前账号无权限"
                 UiPhase.OFFLINE -> "网络不可用"
                 UiPhase.PARTIAL -> "部分内容加载失败"
+                UiPhase.STALE -> "当前显示上次结果"
                 else -> "加载失败"
             }
             val desc = when (phase) {
                 UiPhase.SESSION_EXPIRED -> "请重新登录后再试"
                 UiPhase.FORBIDDEN -> "请联系管理员或返回上一页"
                 UiPhase.OFFLINE -> "请检查网络连接后重试"
+                UiPhase.STALE -> staleText(updatedAt)
                 else -> message ?: "请稍后重试"
             }
             val after = retryAfterText((error as? ApiException)?.retryAfterSeconds)
@@ -182,6 +192,48 @@ object UiCopy {
             title = "",
             staleNote = if (updatedAt != null) null else null,
         )
+    }
+
+    /** 作业 view_state（Web/Android 共用派生语义）到统一 UiPhase；未识别状态归 ERROR。 */
+    fun jobPhase(viewState: String?): UiPhase = when (viewState?.trim()?.lowercase()) {
+        JobViewStates.QUEUED -> UiPhase.QUEUED
+        JobViewStates.RUNNING -> UiPhase.RUNNING
+        JobViewStates.PAUSED -> UiPhase.PAUSED
+        JobViewStates.SUCCEEDED -> UiPhase.SUCCEEDED
+        JobViewStates.PARTIAL, JobViewStates.DEGRADED -> UiPhase.PARTIAL
+        JobViewStates.FAILED, JobViewStates.CANCELLED -> UiPhase.FAILED
+        else -> UiPhase.ERROR
+    }
+
+    fun jobPhase(job: JobInfo?): UiPhase = jobPhase(deriveJobViewState(job))
+
+    /** 作业状态的统一用户文案；停止本地轮询不产生 cancelled。 */
+    fun jobPresentation(job: JobInfo?): UiPresentation {
+        val viewState = deriveJobViewState(job)
+        val phase = jobPhase(viewState)
+        val title = when (viewState) {
+            JobViewStates.QUEUED -> "排队中"
+            JobViewStates.RUNNING -> "执行中"
+            JobViewStates.PAUSED -> "已暂停"
+            JobViewStates.SUCCEEDED -> "已完成"
+            JobViewStates.PARTIAL -> "部分完成"
+            JobViewStates.DEGRADED -> "已降级完成"
+            JobViewStates.FAILED -> "执行失败"
+            JobViewStates.CANCELLED -> "已取消"
+            else -> "状态未知"
+        }
+        val desc = when (viewState) {
+            JobViewStates.QUEUED -> "作业已提交，等待执行"
+            JobViewStates.RUNNING -> "作业正在执行，可稍后刷新查看"
+            JobViewStates.PAUSED -> "作业已暂停，可等待自动重试或手动恢复"
+            JobViewStates.SUCCEEDED -> "作业已完成"
+            JobViewStates.PARTIAL -> "部分目标失败，请查看错误与进度"
+            JobViewStates.DEGRADED -> "已降级完成：部分阶段使用降级产出或待补算"
+            JobViewStates.FAILED -> "作业执行失败，可查看错误后重试"
+            JobViewStates.CANCELLED -> "作业已取消"
+            else -> "暂无法确认作业状态，请刷新重试"
+        }
+        return UiPresentation(phase = phase, title = title, description = desc, announcement = "$title，$desc")
     }
 }
 
