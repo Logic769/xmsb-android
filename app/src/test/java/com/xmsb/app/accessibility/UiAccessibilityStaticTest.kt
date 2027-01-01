@@ -175,16 +175,23 @@ class UiAccessibilityStaticTest {
         for (relative in sources) {
             val text = File(appDir, relative).readText()
             assertTrue("$relative stale 刷新入口应调用 viewModel.refresh()", text.contains("btnStaleRefresh.setOnClickListener { viewModel.refresh() }"))
-            assertTrue("$relative stale 时显示刷新入口", text.contains("btnStaleRefresh.visibility = if (stale) View.VISIBLE else View.GONE"))
-            val staleBranch = blockStartingAt(text, "stale -> {")
+            assertTrue(
+                "$relative 有旧缓存且 stale 时显示刷新入口",
+                text.contains("btnStaleRefresh.visibility = if (staleWithCache) View.VISIBLE else View.GONE"),
+            )
+            val staleBranch = blockStartingAt(text, "staleWithCache -> {")
             val expectedVisible = if (relative.endsWith("AdminSitesFragment.kt")) {
                 "b.rvSites.visibility = View.VISIBLE"
             } else {
                 "b.rvUsers.visibility = View.VISIBLE"
             }
             assertTrue(
-                "$relative stale 分支内必须显式恢复旧列表可见（不能由正常成功分支代替）",
-                staleBranch.contains(expectedVisible),
+                "$relative stale 缓存分支内必须显式只读展示旧列表",
+                staleBranch.contains(expectedVisible) && staleBranch.contains("b.llState.visibility = View.GONE"),
+            )
+            assertTrue(
+                "$relative 错误空态只给重试、不给新增",
+                text.contains("showRetry = true, showAdd = false"),
             )
         }
     }

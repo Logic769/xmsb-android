@@ -191,7 +191,7 @@ class AdminUsersViewModel(
                 onFailure = { e ->
                     when (val failure = e.toAdminFailure("加载账号失败")) {
                         is AdminFailure.Message -> _state.update {
-                            it.copy(loading = false, error = failure.text, stale = it.items.isNotEmpty())
+                            it.copy(loading = false, error = failure.text, stale = true)
                         }
                         else -> {
                             val access = failure.toAdminAccess()
@@ -206,13 +206,30 @@ class AdminUsersViewModel(
 
     // ---- M6 第二批：写入（与查询 job 分离） ----
 
+    /** 统一写入条件：!loading && !stale && !accessBlocked.blocked；401/403 文案优先。 */
+    private fun writeBlockedMessage(): String? {
+        val st = _state.value
+        return when {
+            st.accessBlocked.blocked -> st.accessBlocked.message()
+            st.loading || st.stale -> STALE_WRITE_MESSAGE
+            else -> null
+        }
+    }
+
+    /** 行内写操作拦截：权限态保持静默（由 AccessBlocked 事件统一处理），loading/stale 弹旧数据提示。 */
+    private fun rejectRowWrite(): Boolean {
+        val st = _state.value
+        if (st.accessBlocked.blocked) return true
+        if (st.loading || st.stale) {
+            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
+            return true
+        }
+        return false
+    }
+
     /** 角色切换：PATCH {role}；角色未变化直接忽略。 */
     fun changeRole(user: User, role: String) {
-        if (_state.value.accessBlocked.blocked) return
-        if (_state.value.stale) {
-            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
-            return
-        }
+        if (rejectRowWrite()) return
         val target = role.trim().lowercase(Locale.ROOT)
         if (target != ROLE_ADMIN && target != ROLE_USER) return
         if (target == user.role.trim().lowercase(Locale.ROOT)) return
@@ -235,11 +252,7 @@ class AdminUsersViewModel(
 
     /** 启用/禁用：PATCH {status}（active <-> disabled）。 */
     fun toggleStatus(user: User) {
-        if (_state.value.accessBlocked.blocked) return
-        if (_state.value.stale) {
-            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
-            return
-        }
+        if (rejectRowWrite()) return
         val active = user.status.trim().lowercase(Locale.ROOT) == STATUS_ACTIVE
         val target = if (active) STATUS_DISABLED else STATUS_ACTIVE
         val key = statusKey(user.id)
@@ -263,11 +276,7 @@ class AdminUsersViewModel(
 
     /** 重置密码：禁止重置当前登录管理员自己；成功后刷新、Toast，并把一次性临时密码作为事件交给 UI。 */
     fun resetPassword(user: User) {
-        if (_state.value.accessBlocked.blocked) return
-        if (_state.value.stale) {
-            _events.trySend(AdminUsersEvent.ActionError(STALE_WRITE_MESSAGE))
-            return
-        }
+        if (rejectRowWrite()) return
         if (user.id == selfUserId) {
             _events.trySend(AdminUsersEvent.ActionError("不能重置当前登录账号的密码"))
             return
@@ -302,9 +311,7 @@ class AdminUsersViewModel(
      * @return 校验失败文案（同步返回，由表单显示且不关闭）；null 表示校验通过、写入已发起（结果走 events）。
      */
     internal fun submitCreateUser(form: AdminUserForm): String? {
-        val blocked = _state.value.accessBlocked
-        if (blocked.blocked) return blocked.message()
-        if (_state.value.stale) return STALE_WRITE_MESSAGE
+        writeBlockedMessage()?.let { return it }
         val check = AdminWriteRules.checkUser(form)
         if (check is UserFormCheck.Invalid) return check.message
         val value = (check as UserFormCheck.Valid).value

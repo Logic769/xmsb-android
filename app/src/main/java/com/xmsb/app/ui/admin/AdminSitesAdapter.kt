@@ -18,16 +18,16 @@ class AdminSitesAdapter(
     private val onDelete: (AdminSite) -> Unit,
 ) : ListAdapter<AdminSitesAdapter.Row, AdminSitesAdapter.VH>(DIFF) {
 
-    data class Row(val site: AdminSite, val busy: Boolean)
+    data class Row(val site: AdminSite, val busy: Boolean, val readOnly: Boolean = false)
 
-    fun submit(list: List<AdminSite>, inFlightKeys: Set<String> = emptySet()) {
+    fun submit(list: List<AdminSite>, inFlightKeys: Set<String> = emptySet(), readOnly: Boolean = false) {
         submitList(list.map { site ->
             val busy = inFlightKeys.any {
                 it == AdminSitesViewModel.toggleKey(site.name) ||
                     it == AdminSitesViewModel.deleteKey(site.name) ||
                     it == AdminSitesViewModel.saveKey(site.name)
             }
-            Row(site, busy)
+            Row(site, busy, readOnly)
         })
     }
 
@@ -40,6 +40,7 @@ class AdminSitesAdapter(
         val row = getItem(position)
         val item = row.site
         val busy = row.busy
+        val readOnly = row.readOnly
         val b = holder.b
         val ctx = b.root.context
         b.tvSiteName.text = item.name.ifBlank { "未命名站点" }
@@ -61,12 +62,13 @@ class AdminSitesAdapter(
 
         b.tvSiteBusy.visibility = if (busy) View.VISIBLE else View.INVISIBLE
         b.tvSiteToggle.text = if (item.enabled) "停用" else "启用"
-        setActionEnabled(b.tvSiteEdit, !busy)
-        setActionEnabled(b.tvSiteToggle, !busy)
-        setActionEnabled(b.tvSiteDelete, !busy)
-        b.tvSiteEdit.setOnClickListener { if (!busy) onEdit(item) }
-        b.tvSiteToggle.setOnClickListener { if (!busy) onToggle(item) }
-        b.tvSiteDelete.setOnClickListener { if (!busy) onDelete(item) }
+        val actionsEnabled = !busy && !readOnly
+        setActionEnabled(b.tvSiteEdit, actionsEnabled)
+        setActionEnabled(b.tvSiteToggle, actionsEnabled)
+        setActionEnabled(b.tvSiteDelete, actionsEnabled)
+        b.tvSiteEdit.setOnClickListener { if (actionsEnabled) onEdit(item) }
+        b.tvSiteToggle.setOnClickListener { if (actionsEnabled) onToggle(item) }
+        b.tvSiteDelete.setOnClickListener { if (actionsEnabled) onDelete(item) }
     }
 
     private fun setActionEnabled(view: View, enabled: Boolean) {

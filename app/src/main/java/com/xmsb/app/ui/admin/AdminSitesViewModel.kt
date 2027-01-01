@@ -95,7 +95,7 @@ class AdminSitesViewModel(
                 onFailure = { e ->
                     when (val failure = e.toAdminFailure("加载站点失败")) {
                         is AdminFailure.Message -> _state.update {
-                            it.copy(loading = false, error = failure.text, stale = it.sites.isNotEmpty())
+                            it.copy(loading = false, error = failure.text, stale = true)
                         }
                         else -> {
                             val access = failure.toAdminAccess()
@@ -113,9 +113,7 @@ class AdminSitesViewModel(
      * @return 校验失败文案（同步返回，由表单显示且不关闭）；null 表示校验通过、写入已发起（成功/失败走 events）。
      */
     internal fun submitSite(form: AdminSiteForm, editing: AdminSite?): String? {
-        val blocked = _state.value.accessBlocked
-        if (blocked.blocked) return blocked.message()
-        if (_state.value.stale) return STALE_WRITE_MESSAGE
+        writeBlockedMessage()?.let { return it }
         val check = AdminWriteRules.checkSite(form, editing)
         if (check is SiteFormCheck.Invalid) return check.message
         val value = (check as SiteFormCheck.Valid).value
@@ -166,11 +164,7 @@ class AdminSitesViewModel(
 
     /** 启停：直接 PATCH {enabled: !enabled}（只带 enabled，不带其他字段）。 */
     fun toggleSite(site: AdminSite) {
-        if (_state.value.accessBlocked.blocked) return
-        if (_state.value.stale) {
-            _events.trySend(AdminSitesEvent.ActionError(STALE_WRITE_MESSAGE))
-            return
-        }
+        if (rejectRowWrite()) return
         val key = toggleKey(site.name)
         if (key in inFlight) return
         val target = !site.enabled
@@ -193,11 +187,7 @@ class AdminSitesViewModel(
 
     /** 删除站点（确认弹窗在 Fragment；这里只负责请求、刷新与事件）。 */
     fun deleteSite(site: AdminSite) {
-        if (_state.value.accessBlocked.blocked) return
-        if (_state.value.stale) {
-            _events.trySend(AdminSitesEvent.ActionError(STALE_WRITE_MESSAGE))
-            return
-        }
+        if (rejectRowWrite()) return
         val key = deleteKey(site.name)
         if (key in inFlight) return
         launchMutation(key) {
@@ -253,6 +243,27 @@ class AdminSitesViewModel(
 
     private fun syncInFlight() {
         _state.update { it.copy(inFlight = inFlight.toSet()) }
+    }
+
+    /** 统一写入条件：!loading && !stale && !accessBlocked.blocked；401/403 文案优先。 */
+    private fun writeBlockedMessage(): String? {
+        val st = _state.value
+        return when {
+            st.accessBlocked.blocked -> st.accessBlocked.message()
+            st.loading || st.stale -> STALE_WRITE_MESSAGE
+            else -> null
+        }
+    }
+
+    /** 行内写操作拦截：权限态保持静默（由 AccessBlocked 事件统一处理），loading/stale 弹旧数据提示。 */
+    private fun rejectRowWrite(): Boolean {
+        val st = _state.value
+        if (st.accessBlocked.blocked) return true
+        if (st.loading || st.stale) {
+            _events.trySend(AdminSitesEvent.ActionError(STALE_WRITE_MESSAGE))
+            return true
+        }
+        return false
     }
 
     override fun onCleared() {

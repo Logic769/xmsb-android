@@ -5,12 +5,48 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'redact_rc_log.py'
 sys.path.insert(0, str(SCRIPT.parent))
 from redact_rc_log import redact_stream  # noqa: E402
+
+
+def _wait_until(predicate, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return bool(predicate())
+
+
+class _OneBytePipe:
+    """Test double whose read1 returns one byte per call to force UTF-8 splits."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = bytearray(data)
+
+    def read1(self, _size: int) -> bytes:
+        if not self._data:
+            return b''
+        byte = bytes(self._data[:1])
+        del self._data[:1]
+        return byte
+
+
+def _pump(pipe, sink: bytearray, done: threading.Event) -> None:
+    try:
+        while True:
+            chunk = pipe.read(1024)
+            if not chunk:
+                break
+            sink.extend(chunk)
+    finally:
+        done.set()
 
 
 class RedactRcLogTests(unittest.TestCase):
@@ -21,8 +57,9 @@ class RedactRcLogTests(unittest.TestCase):
                 [sys.executable, str(SCRIPT), str(out), *env.keys()],
                 input=text.encode('utf-8'),
                 capture_output=True,
-                env={**os.environ, **env},
+                env={**os.environ, 'PYTHONUTF8': '1', **env},
                 check=False,
+                timeout=15,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr.decode('utf-8', 'replace'))
             return out.read_text(encoding='utf-8'), proc.stdout.decode('utf-8')
@@ -116,7 +153,249 @@ class RedactRcLogTests(unittest.TestCase):
             redact_stream(chunks(), emitted.append, secrets)
             joined = ''.join(emitted)
             for secret in secrets:
-                self.assertNotIn(secret, joined, f'leaked {secret!r} in {text!r} -> {joined!r}')
+                # 失败信息只报告用例序号与长度，不回显 secret/正文。
+                self.assertNotIn(
+                    secret,
+                    joined,
+                    f'case {rng.getrandbits(32)} leaked a secret (input_len={len(text)}, output_len={len(joined)})',
+                )
+
+    def test_subprocess_flushes_before_eof(self) -> None:
+        # 真实子进程：stdin 保持打开，短输入也必须在 2 秒内同时出现在文件与 stdout。
+        secret = 'tok-中文-9f3a'
+        long_secret = 'release-password'
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'rc-build.log'
+            env = {
+                **os.environ,
+                'PYTHONUTF8': '1',
+                'SECRET_A': secret,
+                'SECRET_B': long_secret,
+                'SECRET_SHORT': 'release',
+            }
+            proc = subprocess.Popen(
+                [sys.executable, str(SCRIPT), str(out), 'SECRET_A', 'SECRET_B', 'SECRET_SHORT'],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                bufsize=0,
+            )
+            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+            stdout_buf = bytearray()
+            stderr_buf = bytearray()
+            out_done = threading.Event()
+            err_done = threading.Event()
+            t_out = threading.Thread(target=_pump, args=(proc.stdout, stdout_buf, out_done), daemon=True)
+            t_err = threading.Thread(target=_pump, args=(proc.stderr, stderr_buf, err_done), daemon=True)
+            t_out.start()
+            t_err.start()
+            try:
+                self.assertTrue(_wait_until(out.exists, 5.0), 'reader did not create output file')
+                proc.stdin.write(b'build started\n')
+                proc.stdin.flush()
+
+                def both_saw_line() -> bool:
+                    try:
+                        file_text = out.read_text(encoding='utf-8')
+                    except OSError:
+                        file_text = ''
+                    return 'build started\n' in file_text and b'build started\n' in bytes(stdout_buf)
+
+                self.assertTrue(
+                    _wait_until(both_saw_line, 2.0),
+                    f'stdin still open: file_len={len(out.read_bytes()) if out.exists() else -1} stdout_len={len(stdout_buf)}',
+                )
+
+                # 跨块 UTF-8/secret 与短 secret 作为长 secret 前缀：必须等待后续输入再决定。
+                proc.stdin.write(b'prefix ' + b'tok-' + b'\xe4\xb8')
+                proc.stdin.flush()
+                time.sleep(0.1)
+                proc.stdin.write(b'\xad\xe6\x96\x87-9f3a suffix\n')
+                proc.stdin.flush()
+                proc.stdin.write(b'hold release')
+                proc.stdin.flush()
+                time.sleep(0.25)
+                self.assertNotIn(b'release', bytes(stdout_buf))
+                self.assertNotIn(b'release', out.read_text(encoding='utf-8').encode('utf-8'))
+                proc.stdin.write(b'-password tail\n')
+                proc.stdin.flush()
+
+                # 尾部是完整 secret。
+                proc.stdin.write(b'ending release-password')
+                proc.stdin.flush()
+                proc.stdin.close()
+                rc = proc.wait(timeout=10)
+                t_out.join(timeout=5)
+                t_err.join(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                t_out.join(timeout=2)
+                t_err.join(timeout=2)
+                proc.stdout.close()
+                proc.stderr.close()
+
+            stdout = bytes(stdout_buf)
+            file_bytes = out.read_bytes()
+            stderr = bytes(stderr_buf)
+            self.assertEqual(rc, 0, f'reader stderr_len={len(stderr)}')
+            self.assertEqual(file_bytes, stdout)
+            text = file_bytes.decode('utf-8')
+            self.assertIn('build started\n', text)
+            self.assertIn('prefix *** suffix\n', text)
+            self.assertIn('hold *** tail\n', text)
+            self.assertIn('ending ***', text)
+            self.assertNotIn(secret, text)
+            self.assertNotIn(long_secret, text)
+            self.assertNotIn('release', text)
+
+    def test_utf8_multibyte_split_across_all_byte_boundaries(self) -> None:
+        from redact_rc_log import decoded_pipe_chunks
+
+        secret = '秘钥-中文-合成值'
+        text = '中文日志✓\n令牌：' + secret + ' 完成\n'
+        stream = _OneBytePipe(text.encode('utf-8'))
+        decoded = ''.join(decoded_pipe_chunks(stream))
+        self.assertEqual(decoded, text)
+        emitted: list[str] = []
+        redact_stream(decoded_pipe_chunks(_OneBytePipe(text.encode('utf-8'))), emitted.append, [secret])
+        joined = ''.join(emitted)
+        self.assertEqual(joined, '中文日志✓\n令牌：*** 完成\n')
+        self.assertNotIn(secret, joined)
+
+    def test_utf8_incomplete_tail_is_replaced_not_lost(self) -> None:
+        from redact_rc_log import decoded_pipe_chunks
+
+        decoded = ''.join(decoded_pipe_chunks(_OneBytePipe(b'abc\xe4\xb8')))
+        self.assertEqual(decoded, 'abc\ufffd')
+
+    def test_all_secret_split_positions_are_redacted(self) -> None:
+        secret = 's3cr3t-秘密-token'
+        for split in range(len(secret) + 1):
+            emitted: list[str] = []
+            chunks = ['header ' + secret[:split], secret[split:] + ' footer']
+            redact_stream(iter(chunks), emitted.append, [secret])
+            joined = ''.join(emitted)
+            self.assertNotIn(secret, joined, f'split={split} output_len={len(joined)}')
+            self.assertEqual(joined.count('***'), 1, f'split={split}')
+            self.assertTrue(joined.startswith('header '), f'split={split}')
+            self.assertEqual(joined, 'header *** footer', f'split={split}')
+
+    def test_duplicate_empty_and_newline_secrets(self) -> None:
+        emitted: list[str] = []
+        text = 'a dup-value b line1\nline2 c\n'
+        redact_stream(
+            iter([text]),
+            emitted.append,
+            ['dup-value', 'dup-value', '', 'line1\nline2'],
+        )
+        joined = ''.join(emitted)
+        self.assertEqual(joined, 'a *** b *** c\n')
+        self.assertEqual(joined.count('***'), 2)
+
+    def test_eof_flushes_unresolved_prefix(self) -> None:
+        emitted: list[str] = []
+        redact_stream(iter(['tail release']), emitted.append, ['release-password'])
+        self.assertEqual(''.join(emitted), 'tail release')
+
+        emitted = []
+        redact_stream(iter(['tail release']), emitted.append, ['release', 'release-password'])
+        self.assertEqual(''.join(emitted), 'tail ***')
+
+    def test_unwritable_output_directory_fails_nonzero_without_secret_or_buffer(self) -> None:
+        secret = 'synthetic-secret-%s' % ('x' * 80)
+        buffer_marker = 'synthetic-buffer-marker'
+        payload = (buffer_marker + ' ' + secret + '\n').encode('utf-8')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            if os.name == 'nt':
+                # Windows 上目录只读位不阻止创建文件；用不可作为目录的父路径触发 open 失败。
+                blocker = root / 'not-a-directory'
+                blocker.write_text('blocker', encoding='utf-8')
+                out = blocker / 'rc-build.log'
+                locked = None
+            else:
+                locked = root / 'locked'
+                locked.mkdir()
+                os.chmod(locked, 0o500)
+                out = locked / 'rc-build.log'
+            try:
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(out), 'S'],
+                    input=payload,
+                    capture_output=True,
+                    env={**os.environ, 'PYTHONUTF8': '1', 'S': secret},
+                    check=False,
+                    timeout=15,
+                )
+            finally:
+                if locked is not None:
+                    os.chmod(locked, 0o700)
+        combined = (proc.stdout + proc.stderr).decode('utf-8', 'replace')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(secret, combined)
+        self.assertNotIn(buffer_marker, combined)
+        self.assertIn('redact_rc_log', proc.stderr.decode('utf-8', 'replace'))
+
+    def test_downstream_closed_fails_nonzero_without_secret_or_buffer(self) -> None:
+        secret = 'synthetic-downstream-secret-value'
+        buffer_marker = 'synthetic-downstream-marker'
+        payload = ((buffer_marker + ' ' + secret + '\n') * 8).encode('utf-8')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'rc-build.log'
+            env = {**os.environ, 'PYTHONUTF8': '1', 'S': secret}
+            proc = subprocess.Popen(
+                [sys.executable, str(SCRIPT), str(out), 'S'],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                bufsize=0,
+            )
+            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+            proc.stdout.close()  # 下游立即关闭读端
+
+            def writer() -> None:
+                try:
+                    for _ in range(64):
+                        proc.stdin.write(payload)
+                        proc.stdin.flush()
+                except (BrokenPipeError, OSError, ValueError):
+                    pass
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+
+            t = threading.Thread(target=writer, daemon=True)
+            t.start()
+            try:
+                rc = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+                self.fail('reader did not exit after downstream closed')
+            finally:
+                t.join(timeout=5)
+            stderr = proc.stderr.read().decode('utf-8', 'replace')
+            proc.stderr.close()
+            file_text = out.read_text(encoding='utf-8', errors='replace') if out.exists() else ''
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn(secret, stderr)
+        self.assertNotIn(buffer_marker, stderr)
+        self.assertNotIn('Traceback', stderr)
+        self.assertIn('redact_rc_log', stderr)
+        self.assertNotIn(secret, file_text)
 
 
 if __name__ == '__main__':
