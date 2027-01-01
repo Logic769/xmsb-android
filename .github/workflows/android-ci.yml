@@ -110,6 +110,15 @@ jobs:
           AVD_HOME="$(dirname "$AVD_PATH")"
           echo "ANDROID_AVD_HOME=$AVD_HOME" >> "$GITHUB_ENV"
           echo "AVD created at $AVD_PATH (ANDROID_AVD_HOME=$AVD_HOME)"
+      - name: Grant KVM access to emulator
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is unavailable on this runner"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
       - name: Start headless API 35 emulator
         run: |
           set -euo pipefail
@@ -119,6 +128,7 @@ jobs:
           fi
           nohup "$ANDROID_HOME/emulator/emulator" -avd xmsb-api35 \
             -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics \
             -gpu swiftshader_indirect -camera-back none -camera-front none \
             -memory 2048 -cores 2 > emulator.log 2>&1 &
           echo $! > emulator.pid
