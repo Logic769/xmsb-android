@@ -71,22 +71,28 @@ class AuthRepository(
         val fetched = result.getOrNull()
         if (fetched != null) {
             var sessionChanged = false
+            var storageFailed = false
             var effective: User = fetched
             synchronized(sessionLock) {
                 if (prefs.token != token || sessionEpoch != guard.sessionEpoch) {
                     sessionChanged = true
                 } else if (userRevision == guard.userRevision) {
-                    prefs.saveSession(token, fetched, json)
+                    if (!prefs.saveSession(token, fetched, json)) {
+                        // saveSession 已清理会话；不能返回 success 让界面误以为仍登录
+                        storageFailed = true
+                    }
                 } else {
                     // 改密等已更新本地用户快照：丢弃迟到的旧 /me 用户，返回较新的本地快照
                     effective = prefs.readUser(json) ?: fetched
                 }
             }
-            return if (sessionChanged) {
-                // 客户端专用可重试码：不代表 401/403，管理台留在门禁页重试
-                Result.failure(ApiException(CODE_SESSION_CHANGED, "会话已更新，请重试"))
-            } else {
-                Result.success(effective)
+            return when {
+                storageFailed -> Result.failure(
+                    ApiException(BizCode.SERVER_ERROR, "设备安全存储初始化失败，请重新登录"),
+                )
+                sessionChanged -> // 客户端专用可重试码：不代表 401/403，管理台留在门禁页重试
+                    Result.failure(ApiException(CODE_SESSION_CHANGED, "会话已更新，请重试"))
+                else -> Result.success(effective)
             }
         }
         if (result.isSuccess) {
@@ -116,11 +122,17 @@ class AuthRepository(
             // 缺少 token 或用户快照：不能建立半截会话，按未通过认证/失败处理
             return Result.failure(ApiException(BizCode.UNAUTHORIZED, "登录响应缺少会话信息"))
         }
-        synchronized(sessionLock) {
+        val saved = synchronized(sessionLock) {
             sessionEpoch++
             // 新会话不复用上一位用户的设备级搜索历史（含未走 logout 的异常残留）
             prefs.clearSearchHistory()
+            // saveSession 失败时会完整清理会话（不残留明文/token/user）
             prefs.saveSession(resp.token, resp.user, json)
+        }
+        if (!saved) {
+            return Result.failure(
+                ApiException(BizCode.SERVER_ERROR, "设备安全存储初始化失败，请重试登录"),
+            )
         }
         return Result.success(resp.user)
     }

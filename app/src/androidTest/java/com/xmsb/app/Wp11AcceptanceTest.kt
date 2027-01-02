@@ -1,7 +1,9 @@
 package com.xmsb.app
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Base64
 import android.view.View
@@ -30,15 +32,22 @@ import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xmsb.app.data.local.KeystoreTokenCipher
+import com.xmsb.app.data.local.Prefs
+import com.xmsb.app.data.model.User
 import com.xmsb.app.ui.notification.NotificationsActivity
 import com.xmsb.app.ui.login.LoginActivity
 import com.xmsb.app.ui.article.ArticleActivity
 import com.xmsb.app.ui.main.MainActivity
+import kotlinx.serialization.json.Json
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -59,6 +68,21 @@ import java.util.concurrent.atomic.AtomicReference
 class Wp11AcceptanceTest {
 
     private lateinit var context: Context
+
+    private val testJson = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
+
+    /** 隔离的 SharedPreferences 文件名：真实 KeystoreTokenCipher 测试不触碰应用真实 xmsb_prefs。 */
+    private class IsolatedPrefsContext(base: Context) : ContextWrapper(base) {
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+            super.getSharedPreferences(if (name == "xmsb_prefs") TEST_PREFS_NAME else name, mode)
+
+        companion object {
+            const val TEST_PREFS_NAME = "xmsb_prefs_keystore_instrumented_test"
+        }
+    }
 
     private val editorToken = "wp11-editor-token"
     private val adminToken = "wp11-admin-token"
@@ -399,7 +423,8 @@ class Wp11AcceptanceTest {
             waitForContentDescription(R.id.ivFavorite, "取消收藏")
             // The UI assertion above verified the favorite round-trip (收藏 → 取消收藏);
             // also confirm the synthetic editor session is still the active session.
-            val tokenAfterFavorite = prefs().getString("auth.token", null)
+            // 生产落盘为 enc:v1 密文，应通过 Prefs 解密读取校验会话仍在
+            val tokenAfterFavorite = Prefs(context).token
             assertEquals(editorToken, tokenAfterFavorite)
         }
     }
@@ -451,7 +476,8 @@ class Wp11AcceptanceTest {
             onView(withId(R.id.tvReadAll)).perform(click())
             waitForGone(R.id.tvReadAll, 20_000)
             waitForText("新项目申报公告", 10_000)
-            assertEquals(editorToken, prefs().getString("auth.token", null))
+            // 生产落盘为 enc:v1 密文，应通过 Prefs 解密读取校验会话仍在
+            assertEquals(editorToken, Prefs(context).token)
         }
     }
 
@@ -508,4 +534,93 @@ class Wp11AcceptanceTest {
             waitForChecked(R.id.swPush, false, 25_000)
         }
     }
+
+    @Test
+    fun keystoreCipher_roundTrip_randomIv_andCorruptCiphertextReturnsNull() {
+        val cipher = KeystoreTokenCipher(context)
+        val token = "instrumented-token-${System.nanoTime()}"
+        val first = cipher.encrypt(token)
+        val second = cipher.encrypt(token)
+        assertTrue("密文必须带版本前缀", first.startsWith("enc:v1:"))
+        assertFalse("密文不得包含明文", first.contains(token))
+        assertNotEquals("两次加密应使用不同随机 IV", first, second)
+        assertEquals(token, cipher.decrypt(first))
+        assertEquals(token, cipher.decrypt(second))
+
+        assertNull("非密文格式应返回 null", cipher.decrypt("plain-token"))
+        assertNull("截断格式应返回 null", cipher.decrypt("enc:v1:AAAA"))
+
+        val bytes = Base64.decode(first.removePrefix("enc:v1:"), Base64.NO_WRAP)
+        bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 0x01).toByte()
+        val tampered = "enc:v1:" + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        assertNull("篡改 GCM tag 的密文应返回 null", cipher.decrypt(tampered))
+
+        val truncatedBytes = bytes.copyOf(bytes.size - 1)
+        val truncated = "enc:v1:" + Base64.encodeToString(truncatedBytes, Base64.NO_WRAP)
+        assertNull("截断的 GCM 密文应返回 null", cipher.decrypt(truncated))
+    }
+
+    @Test
+    fun productionPrefs_encryptsToken_migratesLegacyPlaintext_andClearsTamperedSession() {
+        val isolated = IsolatedPrefsContext(context)
+        val testPrefs = context.getSharedPreferences(IsolatedPrefsContext.TEST_PREFS_NAME, Context.MODE_PRIVATE)
+        testPrefs.edit().clear().commit()
+        try {
+            val user = User(
+                id = 7,
+                username = "instrumented",
+                displayName = "Instrumented",
+                department = "测试部门",
+                role = "user",
+                status = "active",
+            )
+            // 模拟旧版本明文落盘（含用户快照与用户域设置）
+            testPrefs.edit()
+                .putString("auth.token", "legacy-token")
+                .putString("auth.user", testJson.encodeToString(User.serializer(), user))
+                .putString("search.history", "[\"历史\"]")
+                .putLong("notify.last_id", 99L)
+                .commit()
+
+            val prefs = Prefs(isolated)
+            assertEquals("旧版明文读取应返回原文", "legacy-token", prefs.token)
+            val migrated = testPrefs.getString("auth.token", null)
+            assertNotNull(migrated)
+            assertTrue("迁移后必须落盘 enc:v1 密文", migrated!!.startsWith("enc:v1:"))
+            assertFalse("迁移后不得残留明文", migrated.contains("legacy-token"))
+            assertEquals("迁移后重读仍正确", "legacy-token", prefs.token)
+            assertEquals("instrumented", prefs.readUser(testJson)?.username)
+
+            // 新会话写入同样是密文 + 用户快照
+            val newUser = user.copy(displayName = "新会话")
+            assertTrue("新会话保存必须落盘成功", prefs.saveSession("new-token-value", newUser, testJson))
+            val stored = testPrefs.getString("auth.token", null)
+            assertNotNull(stored)
+            assertTrue(stored!!.startsWith("enc:v1:"))
+            assertFalse(stored.contains("new-token-value"))
+            assertEquals("new-token-value", prefs.token)
+            assertEquals("新会话", prefs.readUser(testJson)?.displayName)
+
+            // 篡改真实密文：永久失败应返回 null 并完整清理会话
+            val bytes = Base64.decode(stored.removePrefix("enc:v1:"), Base64.NO_WRAP)
+            bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 0x01).toByte()
+            val tampered = "enc:v1:" + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            testPrefs.edit().putString("auth.token", tampered).commit()
+            assertNull("篡改密文解不出明文", prefs.token)
+            assertNull("失效 token 必须清理", testPrefs.getString("auth.token", null))
+            assertNull("会话 user 必须清理", testPrefs.getString("auth.user", null))
+            assertNull("搜索历史必须清理", testPrefs.getString("search.history", null))
+            assertFalse("通知基线必须清理", testPrefs.contains("notify.last_id"))
+
+            // 清理后可重新登录并正常清理
+            assertTrue("清理后重新保存必须落盘成功", prefs.saveSession("token-after-clear", newUser, testJson))
+            assertEquals("token-after-clear", prefs.token)
+            prefs.clearSession()
+            assertNull(testPrefs.getString("auth.token", null))
+            assertNull(prefs.token)
+        } finally {
+            testPrefs.edit().clear().commit()
+        }
+    }
+
 }
