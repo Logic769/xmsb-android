@@ -54,8 +54,8 @@ import kotlin.math.abs
  *      结果页返回（返回键或左上角返回箭头）结果页向右滑出 250ms 回到搜索页；
  *      搜索页再返回向右滑出 250ms 回到原 tab（底下 tab 以 alpha_in_slide 出现）；
  *      点底栏任一 tab 时直接切回该 tab 并隐藏搜索页
- * - 底栏（IT之家 9.56 实机）：全宽白底平铺 56dp、顶部分隔线，等宽 5 项（首页/分类/检索/待办/我的），选中红色 #D22222；
- *   检索项打开两段式搜索，不占内容 tab 索引
+ * - 底栏（IT之家 9.56 实机）：全宽白底平铺 56dp、顶部分隔线，等宽 4 项（首页/分类/待办/我的），选中红色 #D22222；
+ *   搜索仅由顶栏搜索胶囊 / 首页搜索入口打开，底栏不重复放置搜索按钮
  * - 页面转场：打开详情/消息中心 / 返回 应用 IT之家 in_right/out_left 与 in_left/out_right（500ms）
  * - 全局 401：SessionBus.expired → 清任务栈回 LoginActivity
  */
@@ -102,7 +102,6 @@ class MainActivity : AppCompatActivity() {
         }
         binding.navHome.setOnClickListener { selectTab(TAB_HOME_INDEX) }
         binding.navCategory.setOnClickListener { selectTab(TAB_CATEGORY_INDEX) }
-        binding.navSearch.setOnClickListener { openSearchEntry() }
         binding.navTodo.setOnClickListener { selectTab(TAB_TODO_INDEX) }
         binding.navProfile.setOnClickListener { selectTab(TAB_PROFILE_INDEX) }
 
@@ -340,10 +339,9 @@ class MainActivity : AppCompatActivity() {
         binding.navProfile,
     )
 
-    /** 底栏选中态：仅 4 个内容 tab 参与索引；搜索打开时 index=-1 且检索项也不选中。 */
+    /** 底栏选中态：4 个内容 tab 参与索引；搜索打开时 index=-1，底栏无选中项。 */
     private fun bindTabSelection(index: Int) {
         tabViews().forEachIndexed { i, view -> view.isSelected = i == index }
-        binding.navSearch.isSelected = false
     }
 
     /**

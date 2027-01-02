@@ -409,8 +409,8 @@ class Wp11AcceptanceTest {
             onView(withId(R.id.navCategory)).perform(click())
             waitForId(R.id.rvList)
             assertRecyclerHasItems(R.id.rvList)
-            // Two-stage search: entry page -> results -> detail.
-            onView(withId(R.id.navSearch)).perform(click())
+            // Two-stage search: entry page -> results -> detail. Entry lives in the top bar only.
+            onView(withId(R.id.llSearchPill)).perform(click())
             waitForId(R.id.etKeyword)
             onView(withId(R.id.etKeyword)).perform(typeText("project"), closeSoftKeyboard())
             onView(withId(R.id.ivSearch)).perform(click())

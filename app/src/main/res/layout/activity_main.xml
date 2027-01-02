@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 主壳（照 IT之家 9.56 实机）：
      顶栏 50dp（品牌 + 35dp 全圆角搜索胶囊 + 35dp 铃铛/14dp 角标）
-     + 内容 + 全宽白底平铺 5 tab 底栏（56dp、顶部细分隔线、选中红） -->
+     + 内容 + 全宽白底平铺 4 tab 底栏（56dp、顶部细分隔线、选中红） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -104,7 +104,7 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- 实机同款全宽平铺底栏：白底、顶部细分隔线、5 等分 tab -->
+    <!-- 实机同款全宽平铺底栏：白底、顶部细分隔线、4 等分 tab；搜索入口仅在顶栏/首页 -->
     <FrameLayout
         android:id="@+id/bottomBarWrap"
         android:layout_width="match_parent"
@@ -131,13 +131,6 @@
                 style="@style/Widget.Xmsb.BottomTab"
                 app:drawableTopCompat="@drawable/ic_category"
                 android:text="@string/tab_category"
-                app:drawableTint="@color/bottom_nav_color" />
-
-            <TextView
-                android:id="@+id/navSearch"
-                style="@style/Widget.Xmsb.BottomTab"
-                app:drawableTopCompat="@drawable/ic_search"
-                android:text="@string/tab_search"
                 app:drawableTint="@color/bottom_nav_color" />
 
             <TextView
