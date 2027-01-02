@@ -92,8 +92,8 @@ class ArticleActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val articleId = intent.getStringExtra(EXTRA_ARTICLE_ID).orEmpty()
-        if (articleId.isBlank()) {
+        val articleId = ArticleWebPolicy.sanitizeArticleId(intent.getStringExtra(EXTRA_ARTICLE_ID))
+        if (articleId == null) {
             finish()
             return
         }
@@ -194,6 +194,8 @@ class ArticleActivity : AppCompatActivity() {
         wv.settings.builtInZoomControls = false
         // 抓取正文里的 http 图片 / 内嵌媒体在 file:// 模板里也允许加载；图片自动加载
         wv.settings.loadsImagesAutomatically = true
+        // 明确保留 COMPATIBILITY：后端抓取的正文常含 http:// 图片，改成 NEVER_ALLOW 会让这些图片全部加载失败；
+        // 待后端提供 HTTPS 图片代理后再收紧为 NEVER_ALLOW。
         wv.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         @Suppress("DEPRECATION")
         run {
@@ -259,14 +261,10 @@ class ArticleActivity : AppCompatActivity() {
     }
 
     private fun interceptUrl(url: String?): Boolean {
-        val target = url.orEmpty()
-        // 只放行模板自身的精确地址；带查询串/相对路径的 file:// 一律拦截
-        if (target == ASSET_URL) return false
-        if (target.startsWith("http://") || target.startsWith("https://") ||
-            target.startsWith("mailto:", ignoreCase = true)
-        ) {
-            openExternalUrl(target)
-        }
+        // 只放行模板自身的精确地址；带查询串/相对路径的其他 file:// 一律拦截。
+        if (!ArticleWebPolicy.shouldInterceptInWebView(url)) return false
+        // 与 JS Bridge 共用同一外部链接策略：仅 http/https/mailto，且拒绝控制字符/空白/超长输入
+        ArticleWebPolicy.sanitizeExternalUrl(url)?.let { openExternalUrl(it) }
         return true
     }
 
@@ -438,13 +436,14 @@ class ArticleActivity : AppCompatActivity() {
     inner class Bridge {
         @JavascriptInterface
         fun openArticle(articleId: String?) {
-            if (articleId.isNullOrBlank()) return
-            onMain { openArticlePage(articleId) }
+            // JS 线程先校验入参；主线程 openArticlePage 内再次校验，非法参数不调度
+            val id = ArticleWebPolicy.sanitizeArticleId(articleId) ?: return
+            onMain { openArticlePage(id) }
         }
 
         @JavascriptInterface
         fun openExternal(url: String?) {
-            val target = url.orEmpty()
+            val target = ArticleWebPolicy.sanitizeExternalUrl(url) ?: return
             onMain { openExternalUrl(target) }
         }
 
@@ -465,19 +464,21 @@ class ArticleActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun openImage(url: String?) {
-            val target = url.orEmpty()
+            val target = ArticleWebPolicy.sanitizeImageUrl(url) ?: return
             onMain { showImage(target) }
         }
 
         @JavascriptInterface
         fun copyText(text: String?) {
-            val value = text.orEmpty()
+            val value = ArticleWebPolicy.sanitizeSharedText(text)
+            if (value.isEmpty()) return
             onMain { copyToClipboard(value) }
         }
 
         @JavascriptInterface
         fun share(text: String?) {
-            val value = text.orEmpty()
+            val value = ArticleWebPolicy.sanitizeSharedText(text)
+            if (value.isBlank()) return
             onMain { shareText(value) }
         }
 
@@ -498,7 +499,8 @@ class ArticleActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun openArticlePage(articleId: String) {
-        startActivity(Intent(this, ArticleActivity::class.java).putExtra(EXTRA_ARTICLE_ID, articleId))
+        val id = ArticleWebPolicy.sanitizeArticleId(articleId) ?: return
+        startActivity(Intent(this, ArticleActivity::class.java).putExtra(EXTRA_ARTICLE_ID, id))
         overridePendingTransition(R.anim.in_right, R.anim.out_left)
     }
 
@@ -508,30 +510,32 @@ class ArticleActivity : AppCompatActivity() {
     }
 
     private fun shareText(text: String) {
-        if (text.isBlank()) return
+        val value = ArticleWebPolicy.sanitizeSharedText(text)
+        if (value.isBlank()) return
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TEXT, value)
         }
         runCatching { startActivity(Intent.createChooser(send, "分享公告")) }
     }
 
     private fun copyToClipboard(text: String) {
-        if (text.isEmpty()) return
+        val value = ArticleWebPolicy.sanitizeSharedText(text)
+        if (value.isEmpty()) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("申报助手", text))
+        cm.setPrimaryClip(ClipData.newPlainText("申报助手", value))
         Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
     }
 
     private fun openExternalUrl(raw: String) {
-        val url = raw.trim()
-        if (url.isEmpty()) return
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme != "http" && scheme != "https" && scheme != "mailto") {
-            Toast.makeText(this, "不支持打开该链接", Toast.LENGTH_SHORT).show()
+        val url = ArticleWebPolicy.sanitizeExternalUrl(raw)
+        if (url == null) {
+            if (raw.isNotBlank()) {
+                Toast.makeText(this, "不支持打开该链接", Toast.LENGTH_SHORT).show()
+            }
             return
         }
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (e: Exception) {
@@ -541,8 +545,7 @@ class ArticleActivity : AppCompatActivity() {
 
     private fun showImage(url: String) {
         if (isFinishing || isDestroyed) return
-        val target = url.trim()
-        if (!target.startsWith("http://") && !target.startsWith("https://")) return
+        val target = ArticleWebPolicy.sanitizeImageUrl(url) ?: return
         imageDialog?.dismiss()
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val ctx = this
@@ -689,7 +692,7 @@ class ArticleActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_ARTICLE_ID = "article_id"
         private const val KEY_SCROLL_Y = "article_scroll_y"
-        private const val ASSET_URL = "file:///android_asset/templates/article.html"
+        private const val ASSET_URL = ArticleWebPolicy.ASSET_URL
 
         fun intent(context: Context, articleId: String): Intent =
             Intent(context, ArticleActivity::class.java).putExtra(EXTRA_ARTICLE_ID, articleId)

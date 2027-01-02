@@ -28,6 +28,8 @@ import java.lang.reflect.Proxy
 /** 内存版 SharedPreferences（动态代理），纯 JVM 测试不触碰 Android 运行时 */
 internal class FakeSharedPreferences {
     val data = mutableMapOf<String, Any?>()
+    var editCount: Int = 0
+    var commitResult: Boolean = true
 
     val prefs: SharedPreferences = Proxy.newProxyInstance(
         SharedPreferences::class.java.classLoader,
@@ -40,12 +42,25 @@ internal class FakeSharedPreferences {
             "getBoolean" -> (data[args!![0] as String] as? Boolean) ?: args[1] as Boolean
             "contains" -> data.containsKey(args!![0] as String)
             "getAll" -> HashMap(data)
-            "edit" -> editor()
+            "edit" -> {
+                editCount++
+                editor()
+            }
             else -> null
         }
     } as SharedPreferences
 
     private fun editor(): SharedPreferences.Editor {
+        val pending = mutableMapOf<String, Any?>()
+        val removed = mutableSetOf<String>()
+        var clear = false
+        fun applyPending() {
+            if (clear) data.clear()
+            for (key in removed) data.remove(key)
+            for ((key, value) in pending) {
+                if (value == null) data.remove(key) else data[key] = value
+            }
+        }
         lateinit var instance: SharedPreferences.Editor
         instance = Proxy.newProxyInstance(
             SharedPreferences.Editor::class.java.classLoader,
@@ -55,31 +70,54 @@ internal class FakeSharedPreferences {
                 "putString" -> {
                     val key = args!![0] as String
                     val value = args[1] as String?
-                    if (value == null) data.remove(key) else data[key] = value
+                    if (value == null) {
+                        pending.remove(key)
+                        removed.add(key)
+                    } else {
+                        removed.remove(key)
+                        pending[key] = value
+                    }
                     instance
                 }
                 "putInt" -> {
-                    data[args!![0] as String] = args[1] as Int
+                    val key = args!![0] as String
+                    removed.remove(key)
+                    pending[key] = args[1] as Int
                     instance
                 }
                 "putLong" -> {
-                    data[args!![0] as String] = args[1] as Long
+                    val key = args!![0] as String
+                    removed.remove(key)
+                    pending[key] = args[1] as Long
                     instance
                 }
                 "putBoolean" -> {
-                    data[args!![0] as String] = args[1] as Boolean
+                    val key = args!![0] as String
+                    removed.remove(key)
+                    pending[key] = args[1] as Boolean
                     instance
                 }
                 "remove" -> {
-                    data.remove(args!![0] as String)
+                    val key = args!![0] as String
+                    pending.remove(key)
+                    removed.add(key)
                     instance
                 }
                 "clear" -> {
-                    data.clear()
+                    clear = true
+                    pending.clear()
+                    removed.clear()
                     instance
                 }
-                "commit" -> true
-                "apply" -> null
+                "commit" -> {
+                    // AOSP SharedPreferences.commit 先更新内存再写盘；磁盘写失败时仍返回 false
+                    applyPending()
+                    commitResult
+                }
+                "apply" -> {
+                    applyPending()
+                    null
+                }
                 else -> null
             }
         } as SharedPreferences.Editor
