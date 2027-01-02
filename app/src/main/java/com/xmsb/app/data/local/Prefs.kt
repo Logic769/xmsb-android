@@ -56,17 +56,27 @@ class Prefs internal constructor(
             sp.edit().putString(KEY_TOKEN, encrypted).apply()
         }
 
-    fun saveSession(token: String, user: User, json: Json) = synchronized(lock) {
+    /**
+     * 保存会话：加密失败或落盘 commit 失败时返回 false 并完整清理会话（绝不落明文）。
+     * 成功时用 commit() 同步落盘，确保调用方收到 true 后会话已持久化。
+     */
+    fun saveSession(token: String, user: User, json: Json): Boolean = synchronized(lock) {
         val encrypted = encryptForStorage(token)
         if (encrypted == null) {
             // 加密不可用：不写明文、不写半个会话，并完整清理旧会话
             clearSessionLocked()
-            return@synchronized
+            return@synchronized false
         }
-        sp.edit()
+        val saved = sp.edit()
             .putString(KEY_TOKEN, encrypted)
             .putString(KEY_USER, json.encodeToString(User.serializer(), user))
-            .apply()
+            .commit()
+        if (!saved) {
+            // commit 失败（真实 SharedPreferences 可能已先更新内存）：清理，避免半截/明文残留
+            clearSessionLocked()
+            return@synchronized false
+        }
+        true
     }
 
     private fun readTokenLocked(): String? {

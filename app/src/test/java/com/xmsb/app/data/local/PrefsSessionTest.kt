@@ -255,6 +255,25 @@ private fun apiProxy(handler: (String, Array<out Any?>?) -> Any?): ApiService {
     ) as ApiService
 }
 
+/** 可切换加密失败的测试 TokenCipher（前后缀 + Base64，仅 JVM）。 */
+private class ToggleFailTokenCipher : TokenCipher {
+    var failEncrypt = false
+    var failDecrypt = false
+
+    override fun encrypt(plaintext: String): String {
+        if (failEncrypt) throw TokenCipherException("encrypt unavailable")
+        val body = java.util.Base64.getEncoder().encodeToString(plaintext.toByteArray(Charsets.UTF_8))
+        return TokenCipherFormat.PREFIX + body
+    }
+
+    override fun decrypt(ciphertext: String): String? {
+        if (!TokenCipherFormat.isEncrypted(ciphertext)) return null
+        if (failDecrypt) throw TokenCipherException("decrypt temporarily unavailable")
+        val body = ciphertext.removePrefix(TokenCipherFormat.PREFIX)
+        return runCatching { String(java.util.Base64.getDecoder().decode(body), Charsets.UTF_8) }.getOrNull()
+    }
+}
+
 class AuthRepositorySessionTest {
 
     private fun loginEnvelope(token: String, user: User) =
@@ -449,4 +468,64 @@ class AuthRepositorySessionTest {
         assertFalse(repo.isLoggedIn)
         assertNull(prefs.token)
     }
+    @Test
+    fun login_whenTokenStorageFails_returnsFailureAndLeavesNoSessionOrPlaintext() = runBlocking {
+        val fake = FakeSharedPreferences()
+        val cipher = ToggleFailTokenCipher()
+        val prefs = Prefs(fake.prefs, cipher)
+        assertTrue(prefs.saveSession("old-token", BOB, json))
+        prefs.writeSearchHistory(listOf("旧历史"), json)
+        prefs.notifyLastUnread = 3
+        cipher.failEncrypt = true
+        val api = apiProxy { name, _ ->
+            when (name) {
+                "login" -> loginEnvelope("tok-new", ALICE)
+                else -> error("unexpected $name")
+            }
+        }
+        val repo = AuthRepository(api, prefs, json)
+        val result = repo.login("alice", "secret123")
+        assertTrue("存储失败时登录不能返回成功", result.isFailure)
+        val error = result.exceptionOrNull() as ApiException
+        assertEquals(BizCode.SERVER_ERROR, error.code)
+        assertTrue(error.message!!.contains("设备安全存储初始化失败"))
+        assertNull(prefs.token)
+        assertNull(prefs.readUser(json))
+        assertFalse(repo.isLoggedIn)
+        assertFalse(fake.data.containsKey("auth.token"))
+        assertFalse(fake.data.containsKey("auth.user"))
+        assertTrue(prefs.readSearchHistory(json).isEmpty())
+        assertFalse(fake.data.containsKey("notify.last_unread"))
+        assertFalse(fake.data.values.any { it is String && (it.contains("tok-new") || it.contains("old-token")) })
+    }
+
+    @Test
+    fun resumeSession_whenTokenStorageFails_returnsFailureAndClearsSession() = runBlocking {
+        val fake = FakeSharedPreferences()
+        val cipher = ToggleFailTokenCipher()
+        val prefs = Prefs(fake.prefs, cipher)
+        assertTrue(prefs.saveSession("tok-existing", ALICE, json))
+        prefs.writeSearchHistory(listOf("历史"), json)
+        prefs.notifyLastId = 99L
+        cipher.failEncrypt = true
+        val api = apiProxy { name, _ ->
+            assertEquals("me", name)
+            ApiEnvelope(code = 0, msg = "ok", data = ALICE.copy(displayName = "Alice2"))
+        }
+        val repo = AuthRepository(api, prefs, json)
+        val result = repo.resumeSession()
+        assertTrue("刷新会话存储失败不能返回成功", result.isFailure)
+        val error = result.exceptionOrNull() as ApiException
+        assertEquals(BizCode.SERVER_ERROR, error.code)
+        assertTrue(error.message!!.contains("设备安全存储初始化失败"))
+        assertNull(prefs.token)
+        assertNull(prefs.readUser(json))
+        assertFalse(repo.isLoggedIn)
+        assertFalse(fake.data.containsKey("auth.token"))
+        assertFalse(fake.data.containsKey("auth.user"))
+        assertTrue(prefs.readSearchHistory(json).isEmpty())
+        assertFalse(fake.data.containsKey("notify.last_id"))
+        assertFalse(fake.data.values.any { it is String && it.contains("tok-existing") })
+    }
+
 }

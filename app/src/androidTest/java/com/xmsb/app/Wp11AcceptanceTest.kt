@@ -593,7 +593,7 @@ class Wp11AcceptanceTest {
 
             // 新会话写入同样是密文 + 用户快照
             val newUser = user.copy(displayName = "新会话")
-            prefs.saveSession("new-token-value", newUser, testJson)
+            assertTrue("新会话保存必须落盘成功", prefs.saveSession("new-token-value", newUser, testJson))
             val stored = testPrefs.getString("auth.token", null)
             assertNotNull(stored)
             assertTrue(stored!!.startsWith("enc:v1:"))
@@ -613,7 +613,7 @@ class Wp11AcceptanceTest {
             assertFalse("通知基线必须清理", testPrefs.contains("notify.last_id"))
 
             // 清理后可重新登录并正常清理
-            prefs.saveSession("token-after-clear", newUser, testJson)
+            assertTrue("清理后重新保存必须落盘成功", prefs.saveSession("token-after-clear", newUser, testJson))
             assertEquals("token-after-clear", prefs.token)
             prefs.clearSession()
             assertNull(testPrefs.getString("auth.token", null))

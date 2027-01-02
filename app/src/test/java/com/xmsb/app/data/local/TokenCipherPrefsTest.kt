@@ -138,7 +138,7 @@ class TokenCipherPrefsTest {
 
     @Test
     fun saveSession_writesEncryptedTokenAndUserInSingleEdit() {
-        prefs.saveSession("secret-token", ALICE, json)
+        assertTrue("保存成功应返回 true", prefs.saveSession("secret-token", ALICE, json))
         val stored = storedToken()
         assertTrue(stored!!.startsWith(TokenCipherFormat.PREFIX))
         assertFalse(stored.contains("secret-token"))
@@ -250,13 +250,32 @@ class TokenCipherPrefsTest {
         prefs.saveSession("old-secret", ALICE, json)
         seedAdditionalUserData()
         cipher.failEncrypt = true
-        prefs.saveSession("new-secret", BOB, json)
+        assertFalse("加密失败 saveSession 必须返回 false", prefs.saveSession("new-secret", BOB, json))
 
         assertUserScopedDataCleared()
         assertNoPlaintextAnywhere("new-secret")
         assertNoPlaintextAnywhere("old-secret")
         assertNull(prefs.token)
         assertNull(prefs.readUser(json))
+    }
+
+    @Test
+    fun saveSession_commitFailure_returnsFalseAndClearsFullSession() {
+        assertTrue("初始保存成功应返回 true", prefs.saveSession("old-secret", ALICE, json))
+        seedAdditionalUserData()
+        fake.commitResult = false
+
+        assertFalse("commit 失败 saveSession 必须返回 false", prefs.saveSession("new-secret", BOB, json))
+        assertUserScopedDataCleared()
+        assertNoPlaintextAnywhere("new-secret")
+        assertNoPlaintextAnywhere("old-secret")
+        assertNull(prefs.token)
+        assertNull(prefs.readUser(json))
+
+        // 恢复磁盘可写后，失败的旧/新会话都不应复活
+        fake.commitResult = true
+        assertNull(prefs.token)
+        assertUserScopedDataCleared()
     }
 
     @Test
